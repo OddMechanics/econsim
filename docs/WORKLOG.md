@@ -347,3 +347,12 @@ names; keep the made-up world and add a start screen to pick between them.
 - Found and fixed: unemployment climbed 1.5% → 7% in 10 days under today's rules because restaurants/hospital/yards had no
   regional customers and laid people off; regional.ts fixes it.
 - Rendering of the real map: done by a helper agent (see its notes when integrated).
+- Shop drift (second pass): stores were evicted for unpaid rent and nobody took the empty shopfronts, and businesses whose
+  person in charge left stopped running. regional.ts now keys regional trade to the shopfront (a new tenant inherits it),
+  hands a business to its longest-serving worker (or hires a manager), and lets new shops/restaurants lease empty fronts
+  when trade allows. Store share 0.8 of the starting wage bill. Shop vacancy now holds at ~19% for 2 game years.
+- Sales tax is kept matched to the real budget until day 24, while shop and restaurant prices settle.
+- 60-day comparison (2 game years), today vs "big tax hike": jobs 137k vs 130k; Meta 4,356 vs 3,013; Microsoft 2,597 vs
+  1,969; unemployment 5.6% vs 6.6%; poverty 6.2% vs 7.3%; empty offices 21% vs 24%.
+- Known drift under today's rules: unemployment rises 1.5% → 5.6%, rents +18% and home values −7% over 2 game years
+  (from the base sim's job matching and landlords). Compare runs against each other, not against the start.

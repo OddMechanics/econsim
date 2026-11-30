@@ -1333,7 +1333,7 @@ export interface BellevueState {
   fiscal: { k: Record<string, number>; levy: number; reserves: number; month: Record<string, number>; services?: number; base?: Record<string, number>; revenueYear?: number; spendingYear?: number };
   history: BvSnapshot[];
   /** Off-map customers' daily spending at each local business (sim money), and the job count it was set against. */
-  regional?: { base: Record<number, number>; jobs0: number };
+  regional?: { base: Record<number, { pay: number; kind: string; rent: number }>; jobs0: number };
   /** The city each map gate (s.gates, same order) leads to: Seattle, Redmond, Kirkland, Renton, Issaquah. */
   gateNames: string[];
 }

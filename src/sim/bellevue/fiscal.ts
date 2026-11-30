@@ -98,6 +98,15 @@ export function fiscalDaily(ctx: Ctx): void {
     fz.levy = REAL.property;
     fz.reserves = BUDGET / 6;
     fz.base = { ...b } as unknown as Record<string, number>;
+  } else if (fz.k.fitted === 1) {
+    // shops' and restaurants' takings settle over the first ~24 days (prices find their level): keep sales tax
+    // matched to the real budget until then, then let it follow the city
+    // (the other taxes rest on the big employers and people, which are steady from the start)
+    const today = { ...p };
+    bv.policy = { ...p, salesTaxCity: 0.95 };
+    const t = model(ctx, b);
+    bv.policy = today;
+    fz.k = { ...fz.k, fitted: dayOf(ctx.s.tick) >= 24 ? 2 : 1, sales: REAL.sales / Math.max(1, t.sales) };
   }
   if (!fz.k.fitted) return;
   const k = fz.k;

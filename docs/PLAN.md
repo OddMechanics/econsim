@@ -66,6 +66,14 @@ So there are now two worlds, picked on a start screen (src/ui/startscreen.ts; `?
 - Rent rules (height limit, middle housing, rent cap) are on the policy screen but don't do anything yet; the minimum wage
   sets the sim's legal minimum.
 - People keep making their own choices as in the made-up city; no new towers are forced (only what OSM shows today).
+- Regional customers (src/sim/bellevue/regional.ts): shops, restaurants, Overlake, yards and depots get off-map trade
+  worth a share of their starting wage bill (stores 0.8, restaurants 0.7, hospital and yards 1.1, depots 1.0). It
+  follows Bellevue's job count (restaurants 60%, stores 40%) and falls about 2% per point of extra city sales tax. These
+  numbers are tuned so today's city holds steady, not measured.
+- The budget is fitted to the real one on day 3 and its sales tax kept matched until day 24, so the first game year's revenue
+  chart settles in.
+- Known limit: even under today's rules, unemployment drifts up (to ~5.5%), rents rise and home values fall a little
+  over the first two game years. Policy effects are clearest comparing two runs, not a run against its start.
 
 ## 0. Current state: v0.4 "Metro"
 
