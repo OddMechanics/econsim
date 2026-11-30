@@ -1,4 +1,5 @@
 import { OUTSIDE } from './config';
+import { buildBellevueWorld } from './bellevue/world';
 import { GOOD } from './goods';
 import { GOODS, type Good, type SimState } from './types';
 
@@ -9,6 +10,11 @@ import { GOODS, type Good, type SimState } from './types';
 export const SAVE_FORMAT = 4;
 
 export function serialize(state: SimState): string {
+  // a real place's ground comes from its map file: only the world's header is saved
+  if (state.world.mode) {
+    const w = state.world;
+    return JSON.stringify({ format: SAVE_FORMAT, state: { ...state, world: { size: w.size, tile: w.tile, seed: w.seed, mode: w.mode, ver: w.ver } } });
+  }
   return JSON.stringify({ format: SAVE_FORMAT, state });
 }
 
@@ -18,6 +24,7 @@ export function deserialize(json: string): SimState {
   if (data?.format !== SAVE_FORMAT || !s || !Array.isArray(s.people) || !s.world || !s.roads) {
     throw new Error("This save is from an older or different version of the simulation and can't be loaded.");
   }
+  if (s.world.mode === 'bellevue' && !Array.isArray(s.world.kind)) s.world = buildBellevueWorld(undefined, s.world.seed);
   upgrade(s);
   return s;
 }

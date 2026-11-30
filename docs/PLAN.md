@@ -3,12 +3,12 @@
 This is the single source of truth for the project. It records every design decision made so far, the reasoning behind it, what is being built first, and what is still open.
 
 - **Started:** 2026-10-22
-- **Status:** v0.4 "Metro" built 2026-10-24 (see section 0). v0.3 "Polity" (section 0a, backed up in `../econsim-v03-backup/`) built 2026-10-23. v0.2 "City" (section 0b) built overnight 2026-10-22/23. v0.1 is backed up in `../econsim-v01-backup/`.
+- **Status:** v0.5 adds a second world, Bellevue, Washington (section 00, 2026-11-29). v0.4 "Metro" built 2026-10-24 (see section 0). v0.3 "Polity" (section 0a, backed up in `../econsim-v03-backup/`) built 2026-10-23. v0.2 "City" (section 0b) built overnight 2026-10-22/23. v0.1 is backed up in `../econsim-v01-backup/`.
 - **Read this first** if you are picking the project back up (human or Claude).
 
 Contents:
 
-0. Current state: v0.4 "Metro" (read this first); 0a. v0.3 "Polity"; 0b. v0.2 "City" 
+00. v0.5 "Bellevue" (the second world); 0. Current state: v0.4 "Metro" (read this first); 0a. v0.3 "Polity"; 0b. v0.2 "City" 
 1. Vision
 2. Decisions so far
 3. Innovation without a tech tree
@@ -21,6 +21,51 @@ Contents:
 10. Glossary
 
 ---
+
+## 00. v0.5 "Bellevue": a second world (2026-11-29)
+
+What you asked for: "make it so the city simulates bellevue and is more realistic for this purpose (e.g. Bellevue doesn't
+have its own political parties). make it so you can see the results of policies, for example what if taxes go up a lot and
+then all the tech companies don't want to be in bellevue anymore and it becomes really poor". Your answers: the real map
+(from OpenStreetMap); today's Bellevue; "there is no government of people in this. you can make the decisions at the
+beginning"; real company names; and "don't overwrite the whole thing … make something like a new thing and a start screen
+to choose from".
+
+So there are now two worlds, picked on a start screen (src/ui/startscreen.ts; `?world=bellevue|made-up`, `&new`,
+`&preset=`). The made-up city is unchanged. Each world autosaves on its own (`autosave-bellevue-v1` for Bellevue).
+
+**How Bellevue works**
+- Map: `scripts/bellevue/build_map.py` turns OpenStreetMap (Overpass) roads, buildings, water, landuse, rail and the city
+  boundary, plus AWS Terrarium elevation, into `public/data/bellevue.json` (15.1 km square, 20 m grid; 60,396 buildings,
+  26,876 road edges). Attribution in `public/data/LICENSE-bellevue.txt`. Freeways (I-405, I-90, SR-520) are a new road kind:
+  cars only, fast.
+- People: one simulated person = 60 real people (2,635 residents for 158,100; about 1,100 commuters who drive in through six
+  freeway gates). Residents who work in Seattle, Redmond, Kirkland or Renton drive out in the morning and come back paid.
+- The big employers (Amazon 15,000, T-Mobile 7,800, Meta 4,700, Microsoft 2,500, PACCAR, PSE, Salesforce, OpenAI, SAP
+  Concur, Bungie, Valve, eBay) sit in their real towers. Each season (every 7 days) each one compares what a job costs it
+  per year in Bellevue, Seattle, Redmond and out of state (pay, office rent, B&O, payroll and head taxes) and moves jobs
+  toward the cheapest, at most +15%/−20% a year. Their pull is fitted so today's rules keep today's headcount.
+- The rules (src/sim/bellevue/policy.ts) are set once on the policy screen; presets include a Seattle-style payroll
+  tax, a big tax hike on big companies, a 5% city income tax, low taxes, more homes and a $30 minimum wage.
+- The city budget (src/sim/bellevue/fiscal.ts): about $430M a year (sales 116M, property levy 116M growing 1% a year,
+  B&O 95M, utility 41M, other 62M), matched to the sim on day 3; taxes are charged to whoever pays them. No council: a city
+  manager cuts services when reserves fall below two months of spending.
+- The 🏙 Bellevue report (src/ui/bvreport.ts) shows the run's rules against today's, headline numbers against the start, and
+  charts: jobs by company, jobs/residents/commuters, median income, poverty and unemployment, rent, home values, empty
+  offices and shops, revenue by source, spending and reserves, businesses, homelessness. The clock shows the season and year.
+- Headless check: `./node_modules/.bin/tsx scripts/bellevue.ts [days] [preset name]`.
+
+**Defaults I chose without asking (please review)**
+- Scale 1:60; $15 per sim money unit; a year is 30 game days (so 250 work days of pay = 30 days of sim).
+- Location elasticities (how strongly each kind of company reacts to cost): tech 12, AI 10, telecom 6, games 6, trucks 4,
+  utility 2, hospital 0; and how much of each company could move at all (tech 45%, AI 50%, telecom 85%, games 90%…, utility 95%
+  stays). These are educated guesses, not measured.
+- Only 25% of a company's revenue is counted as Bellevue receipts for B&O (apportionment guess).
+- Commuters only exist while in Bellevue; jobs elsewhere are a wage and a drive off the map. Schools aren't simulated
+  (students just stay home).
+- Rent rules (height limit, middle housing, rent cap) are on the policy screen but don't do anything yet; the minimum wage
+  sets the sim's legal minimum.
+- People keep making their own choices as in the made-up city; no new towers are forced (only what OSM shows today).
 
 ## 0. Current state: v0.4 "Metro"
 

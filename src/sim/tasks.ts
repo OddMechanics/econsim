@@ -3,6 +3,7 @@
 // taking a seat, shopping, ordering online, eating out, gigs and day labor…
 // (Shifts at work are in production.ts.)
 
+import { OFFMAP } from './types';
 import { CARRY_CAPACITY, MOVE, OUTSIDE } from './config';
 import { addCash, cashOf, cityPop, hourOf, log, pay, type Ctx } from './ctx';
 import { BUILDINGS, chooseFloors, DURABLES, EDIBLE, foodIn, GOOD, invWeight, ROLE, takeFood } from './goods';
@@ -49,7 +50,7 @@ export function steadyStep(ctx: Ctx, p: Person): boolean {
   // scrolling, watching TV, sitting in an audience: nothing changes minute to minute
   if (st.k === 'browse' || st.k === 'phone' || st.k === 'watch') return t.elapsed > 2;
   if (st.k === 'attend') return t.elapsed > 0;
-  if (st.k === 'hospital' || st.k === 'away') return t.elapsed > 1;
+  if (st.k === 'hospital' || st.k === 'away' || st.k === 'offmap') return t.elapsed > 1;
   if (st.k === 'work' || st.k === 'ownWork') {
     if (!t.mem?.seated || (t.mem.phase ?? 0) > 0) return false;
     const c = st.k === 'work' ? ctx.cById.get(st.contract) : undefined;
@@ -516,6 +517,8 @@ function execute(ctx: Ctx, p: Person, step: Step): StepResult {
       return hospitalMinute(ctx, p, step);
     case 'away':
       return awayMinute(ctx, p);
+    case 'offmap':
+      return offmapMinute(ctx, p, step);
     case 'deliver': {
       const b = ctx.bById.get(step.bid);
       if (!b) return 'instant';
@@ -854,3 +857,33 @@ export function maxFloorsAt(ctx: Ctx, x: number, y: number): number {
   }
   return 0;
 }
+
+/**
+ * Off the map (Bellevue): a commuter at home in another city, or a resident
+ * at work in Seattle or Redmond. They (and their car, if they drove to the
+ * edge of the map) aren't drawn; life outside looks after their needs. When
+ * the time is up they're back at the edge of the map, where they left.
+ */
+function offmapMinute(ctx: Ctx, p: Person, step: Extract<Step, { k: 'offmap' }>): StepResult {
+  const task = p.task!;
+  if (task.elapsed === 0) {
+    leaveSeat(ctx, p);
+    p.inside = OFFMAP;
+    p.path = [];
+    const car = ctx.vById.get(p.car);
+    if (car && car.driver < 0 && Math.hypot(car.x - p.x, car.y - p.y) < 40) { car.offmap = true; car.x = car.px = p.x; car.y = car.py = p.y; }
+  }
+  task.elapsed += clock.dt;
+  p.pose = 'stand';
+  p.activity = step.label;
+  for (const k of ['food', 'energy', 'social', 'fun'] as const) if (p.needs[k] < 75) p.needs[k] = Math.min(100, p.needs[k] + 0.2 * clock.dt);
+  if (ctx.s.tick < step.until) return 'wait';
+  p.inside = -1;
+  const car = ctx.vById.get(p.car);
+  if (car?.offmap) car.offmap = false;
+  if (step.pay) for (const fn of offmapPaid) fn(ctx, p, step.pay);
+  return 'instant';
+}
+
+/** Called when someone comes back from a paid day off the map (Bellevue: wages from a job elsewhere). */
+export const offmapPaid: ((ctx: Ctx, p: Person, pay: number) => void)[] = [];

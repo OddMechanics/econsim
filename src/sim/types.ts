@@ -22,6 +22,8 @@ export type Inventory = Record<Good, number>;
 
 /** Where the highway leaves the map: outside suppliers' trucks come in and outside buyers' trucks leave here (an order's or shipment's site). */
 export const GATE = -2;
+/** `Person.inside` while they're off the map (commuters at home outside, residents at work elsewhere). */
+export const OFFMAP = -9;
 
 export type TileKind = 'grass' | 'forest' | 'rock' | 'water';
 /** Natural resources companies extract (nobody gathers by hand for a living in a modern city). */
@@ -50,11 +52,14 @@ export interface World {
   ver: number; // bumped when resources change enough to redraw nature
   /** The world's seed (the countryside beyond the grid is computed from it). */
   seed?: number;
+  /** A real place's map (built from map data, not generated; its tiles aren't saved). */
+  mode?: 'bellevue';
 }
 
 // ------------------------------------------------------------------- roads
 
-export type RoadKind = 'avenue' | 'street' | 'country';
+/** 'freeway': limited-access highway (Bellevue's I-405, I-90, SR-520 and their ramps): cars only, no sidewalks. */
+export type RoadKind = 'avenue' | 'street' | 'country' | 'freeway';
 export type Zone = 'core' | 'urban' | 'suburb' | 'industrial' | 'rural';
 
 export interface RoadNode {
@@ -85,6 +90,8 @@ export interface RoadEdge {
   paving?: boolean;
   /** Street name ("Main Street", "Oak Avenue", "Route 9"). */
   name?: string;
+  /** Carried on a bridge or overpass (real maps). */
+  bridge?: boolean;
 }
 
 /**
@@ -240,6 +247,8 @@ export type Step =
   | { k: 'hospital'; bid: number }
   /** Taken by ambulance to the regional hospital outside the city (no hospital here, or no free bed); back when well. */
   | { k: 'away' }
+  /** Off the map until `until` (Bellevue: home outside the city, or at a job in Seattle or Redmond). */
+  | { k: 'offmap'; until: number; label: string; pay?: number }
   | { k: 'deliver'; bid: number } // drop carried materials at a site / business
   | { k: 'pickup'; bid: number; good: Good; qty: number }
   | { k: 'store' } // put carried goods in the pantry at home
@@ -296,6 +305,13 @@ export interface ChatLine {
 export interface Person {
   id: number;
   name: string;
+  /**
+   * Bellevue: lives outside the city (Seattle, Redmond, Renton…) and drives in
+   * to work; at the end of the day they leave the map at `gate` until morning.
+   */
+  commuter?: { gate: number; from: string };
+  /** Bellevue: works outside the city (drives out in the morning, back in the evening); the employer's name and daily pay. */
+  outsideJob?: { employer: string; wage: number; gate: number };
   looks: Looks;
   traits: Traits;
   needs: Needs;
@@ -529,6 +545,8 @@ export interface Building {
    */
   host?: number;
   level?: number;
+  /** Bellevue: index of the real building (map data) this is. */
+  real?: number;
   /** Towers: their hosted units (building ids). */
   hosted?: number[];
   /** A leased unit: business days in a row with nobody employed there (the tenant gives it up after a few). */
@@ -592,6 +610,8 @@ export interface Firm {
   contacts?: number[];
   /** A local branch of a company from outside the city (owned by OUTSIDE; profits leave the city). */
   branch?: string;
+  /** Bellevue: one of the big employers (Amazon, T-Mobile…). Its headcount here is decided by its head office (bellevue/companies.ts), not day to day. */
+  anchor?: string;
   /** Sells online (its own web shop, or listed on a marketplace site). */
   webshop?: boolean;
 }
@@ -691,6 +711,8 @@ export interface Vehicle {
   bought: number;
   /** Name painted on the side (company trucks and vans show their owner's name; outside fleets their own brand). */
   brand?: string;
+  /** Off the map with its owner (a commuter at home outside the city, a resident at work in Seattle). Not drawn. */
+  offmap?: boolean;
   /**
    * A trip by an outside company's truck or van (its driver isn't one of the
    * city's people): drive in from the highway gate to a building, unload or
@@ -1248,8 +1270,79 @@ export interface ScenarioState {
   data: Record<string, number>;
 }
 
+/** A big employer in the Bellevue world (Amazon, T-Mobile…): its real headcount decides how many people it hires here. */
+export interface Anchor {
+  name: string;
+  firm: number; // its firm in the sim (-1 once it has left entirely)
+  sector: 'tech' | 'telecom' | 'games' | 'trucks' | 'utility' | 'health' | 'retail' | 'ai';
+  /** Real people employed in Bellevue now, and where the company wants them (both real headcounts). */
+  jobs: number;
+  target: number;
+  /** Average pay of its Bellevue staff, $ a year; revenue per employee, $ a year (for the B&O tax). */
+  pay: number;
+  revenuePerJob: number;
+  /** Underlying growth of the company's whole workforce, per year. */
+  growth: number;
+  /** Office space per employee, sq ft. */
+  sqft: number;
+  /** How strongly it prefers Bellevue apart from cost (fitted at the start so today's numbers are stable). */
+  pull: number;
+  /** Real jobs moved out so far, by where they went. */
+  moved: Record<string, number>;
+  /** The workforce it could place in Bellevue or elsewhere (grows with the company). */
+  pool?: number;
+  /** What it last weighed (for the report): yearly cost per employee here and in each alternative, $. */
+  last?: { here: number; alts: Record<string, number>; share: number };
+}
+
+/** A monthly snapshot of the Bellevue world, in real-scale numbers. */
+export interface BvSnapshot {
+  day: number;
+  year: number; // fractional calendar year (2026.0 …)
+  residents: number;
+  commuters: number;
+  jobs: number;
+  jobsBy: Record<string, number>;
+  unemployment: number; // share of residents in the labour force without work
+  medianIncome: number; // household income, $ a year
+  poverty: number; // share of residents below the poverty line
+  medianRent: number; // $ a month
+  homeValue: number; // index, start = 100
+  officeVacancy: number; // share
+  shopVacancy: number;
+  revenue: Record<string, number>; // $ a year (annualised from the last month)
+  spending: number; // $ a year
+  reserves: number; // $
+  businesses: number;
+  homeless: number;
+  crime: number; // per 1,000 residents, a year
+}
+
+/** Everything the Bellevue world keeps beyond the ordinary simulation. */
+export interface BellevueState {
+  policy: import('./bellevue/policy').BellevuePolicy;
+  /** Real people per simulated person. */
+  scale: number;
+  /** Real dollars per unit of sim money. */
+  dollars: number;
+  /** Game days per year (years are compressed so a run shows a decade). */
+  daysPerYear: number;
+  startYear: number;
+  anchors: Anchor[];
+  /** Real-scale yearly revenue by source and how each is computed from sim flows (fitted on the first days). */
+  fiscal: { k: Record<string, number>; levy: number; reserves: number; month: Record<string, number>; services?: number; base?: Record<string, number>; revenueYear?: number; spendingYear?: number };
+  history: BvSnapshot[];
+  /** Off-map customers' daily spending at each local business (sim money), and the job count it was set against. */
+  regional?: { base: Record<number, number>; jobs0: number };
+  /** The city each map gate (s.gates, same order) leads to: Seattle, Redmond, Kirkland, Renton, Issaquah. */
+  gateNames: string[];
+}
+
 export interface SimState {
   version: 4;
+  /** A real place instead of a generated world (no council or elections: the policy is set at the start). */
+  mode?: 'bellevue';
+  bv?: BellevueState;
   seed: number;
   rng: RngState;
   tick: number;

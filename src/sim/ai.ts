@@ -1353,6 +1353,7 @@ export function decide(ctx: Ctx, p: Person): void {
   const add = (o: Option | null) => { if (o) opts.push(o); };
   add(sleepOption(v));
   add(workOption(v));
+  add(outsideWorkOption(v));
   opts.push(...ownWorkOptions(v));
   add(eatAtHomeOption(v));
   opts.push(...groceryOptions(v));
@@ -1409,6 +1410,77 @@ export function decide(ctx: Ctx, p: Person): void {
  * sale in town, and have no learned habits. Out of work, they ask at the farms
  * around (and after a while move to the city, see countryDaily).
  */
+/**
+ * Bellevue: a resident with a job in another city drives out in the morning
+ * (off the map through the freeway toward it) and is back in the evening.
+ */
+function outsideWorkOption(v: View): Option | null {
+  const { ctx, p } = v;
+  const job = p.outsideJob;
+  if (!job || job.gate < 0 || tooSickToWork(p)) return null;
+  const day = dayOf(ctx.s.tick);
+  if ((p.cooldown.outday ?? -1) === day || v.hour < 6 || v.hour >= 10) return null;
+  const gate = ctx.s.gates[job.gate];
+  if (!gate) return null;
+  const back = dayStart(ctx.s.tick) + (16.5 + ((p.id * 7) % 20) / 10) * 60;
+  return {
+    label: `Drive to work (${job.employer})`,
+    score: 4.6 + v.mv * job.wage / 8,
+    why: `a day's work in another city for ${job.wage.toFixed(0)}`,
+    steps: () => { p.cooldown.outday = day; return [{ k: 'go', to: { t: 'pt', x: gate.x, y: gate.y } }, { k: 'offmap', until: back, label: `at work (${job.employer})`, pay: job.wage }]; },
+  };
+}
+
+/**
+ * Bellevue: someone who lives outside the city and drives in to work. A short
+ * list: work, lunch, the doctor if need be, looking for a job if they lost
+ * theirs, and driving home (off the map) until the next morning.
+ */
+export function decideCommuter(ctx: Ctx, p: Person): void {
+  const v = makeView(ctx, p);
+  const c = p.commuter!;
+  const opts: Option[] = [];
+  const add = (o: Option | null) => { if (o) opts.push(o); };
+  add(workOption(v));
+  if (p.needs.food < 60) add(eatOutOption(v));
+  opts.push(...healthOptions(v).filter((o) => !/ambulance|hospital/i.test(o.label)));
+  if (p.job < 0 && (p.cooldown.jobcheck ?? 0) <= ctx.s.tick) {
+    opts.push(...jobOptions(v, 0));
+    p.cooldown.jobcheck = ctx.s.tick + 240;
+  }
+  const gate = ctx.s.gates[c.gate] ?? ctx.s.gates[0];
+  const late = v.hour >= 16 || v.hour < 5;
+  // tomorrow morning, an hour or so before work starts
+  const next = dayStart(ctx.s.tick) + (v.hour < 5 ? 0 : 1440) + commuteStart(ctx, p);
+  // early for work: wait nearby (a coffee, the car) rather than drive home again
+  const job = ctx.cById.get(p.job);
+  const site = job ? ctx.bById.get(job.site) : undefined;
+  if (job && site && job.lastShiftDay !== dayOf(ctx.s.tick) && v.hour < 15) {
+    opts.push({ label: 'Wait for work to start', score: 1.5, why: 'early for the shift', steps: () => [rideOrGo(v, site), { k: 'idle', mins: 30, label: 'waiting for work to start' }] });
+  }
+  opts.push({
+    label: `Drive home to ${c.from}`, score: late ? 3 : 0.8, why: 'the working day is over',
+    steps: () => [{ k: 'go', to: { t: 'pt', x: gate.x, y: gate.y } }, { k: 'offmap', until: next, label: `at home in ${c.from}` }],
+  });
+  for (const o of opts) o.score += ctx.rng.range(-0.05, 0.05);
+  opts.sort((a, b) => b.score - a.score);
+  for (const o of opts) {
+    const steps = o.steps();
+    if (!steps || !steps.length) continue;
+    p.decision = { t: ctx.s.tick, chosen: o.label, why: o.why, options: opts.slice(0, 5).map(({ label, score, why }) => ({ label, score, why })) };
+    setTask(ctx, p, o.label, steps);
+    return;
+  }
+}
+
+/** Minutes after midnight a commuter sets off to arrive about an hour before their shift. */
+export function commuteStart(ctx: Ctx, p: Person): number {
+  const c = ctx.cById.get(p.job);
+  const site = c ? ctx.bById.get(c.site) : undefined;
+  const start = site ? BUILDINGS[site.kind].hours[0] : 8;
+  return Math.max(5 * 60, start * 60 - 70 + ((p.id * 37) % 50));
+}
+
 export function decideCountry(ctx: Ctx, p: Person): void {
   const v = makeView(ctx, p);
   const opts: Option[] = [];

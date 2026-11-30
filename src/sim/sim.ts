@@ -1,6 +1,9 @@
 import { COUNTRY, MINUTES_PER_DAY, OUTSIDE, POLITICS, POPULATION, STATS, WAGES } from './config';
 import { dayOf, hourOf, log, makeCtx, minuteOfDay, type Ctx } from './ctx';
-import { decide, decideCountry, reviewJob } from './ai';
+import { decide, decideCommuter, decideCountry, reviewJob } from './ai';
+import { bellevueDaily } from './bellevue/daily';
+import { bvHooks } from './bellevue/hooks';
+import { applyWorldMode } from './bellevue/world';
 import { createBuilding, decayBuildings, gradeLot } from './buildings';
 import { onFinished, sellHooks } from './hooks';
 import { foodIn, slotsFor } from './goods';
@@ -225,7 +228,13 @@ export class Simulation {
    */
   stride = 5;
   constructor(public state: SimState) {
+    applyWorldMode(state);
     this.ctx = makeCtx(state);
+    if (state.mode === 'bellevue') {
+      // a real place: no countryside to lay out, its ground is as it is
+      bvHooks.remove = (p) => this.remove(p);
+      return;
+    }
     // cities from before sites were graded: level the ground under every building once
     if (!state.data?.graded) {
       for (const l of state.roads.lots) if (l.building >= 0) gradeLot(this.ctx, l);
@@ -263,6 +272,7 @@ export class Simulation {
         && !p.task.steps.some((st) => st.k === 'shop' || st.k === 'soup' || st.k === 'eatOut' || st.k === 'order')) p.task = null;
       if (!p.task) {
         if (rural) decideCountry(ctx, p);
+        else if (p.commuter) decideCommuter(ctx, p);
         else {
           if (p.brainMem) learn(ctx, p);
           decide(ctx, p);
@@ -297,10 +307,13 @@ export class Simulation {
       for (const f of s.firms) if (!isAdmin(ctx, f)) firmHourly(ctx, f);
       auctionsHourly(ctx);
       this.lastResort();
-      electionsHourly(ctx);
-      councilHourly(ctx);
-      protestsHourly(ctx);
-      debatesHourly(ctx);
+      if (!s.mode) {
+        // (a real city's policy is set at the start: no elections, council or protests)
+        electionsHourly(ctx);
+        councilHourly(ctx);
+        protestsHourly(ctx);
+        debatesHourly(ctx);
+      }
       tvHourly(ctx);
       adExposureHourly(ctx);
     }
@@ -313,7 +326,7 @@ export class Simulation {
       for (const p of s.people) reviewJob(ctx, p);
     }
     if (mod === 12 * 60 || mod === 19 * 60) this.online();
-    if (mod === 9 * 60) this.arrivals();
+    if (mod === 9 * 60 && !s.mode) this.arrivals();
     s.tick++;
   }
 
@@ -324,32 +337,37 @@ export class Simulation {
     s.data = { ...(s.data ?? {}), ordersDay0: s.counters.orders ?? 0, gigsDay0: s.counters.gigs ?? 0, ridesDay0: s.counters.rides ?? 0, importsDay0: s.counters.imports ?? 0, exportsDay0: s.counters.exports ?? 0 };
     // the day just ended, for the statistics window (before the markets start their new day)
     recordDaily(ctx);
-    regrowWorld(s.world);
+    const real = !!s.mode; // a real place (Bellevue): no frontier, countryside or politics of its own
+    if (!real) regrowWorld(s.world);
     decayBuildings(ctx, (b) => this.onRuin(b));
     marketNewDay(ctx);
     spoilFood(ctx);
     scenariosDaily(ctx);
-    for (const p of s.people) { personDaily(ctx, p); pruneRelations(p); politicsDaily(ctx, p); }
+    for (const p of s.people) { personDaily(ctx, p); pruneRelations(p); if (!real) politicsDaily(ctx, p); }
     housingDaily(ctx);
     healthDaily(ctx);
-    countryDaily(ctx);
+    if (!real) countryDaily(ctx);
     jobsDaily(ctx);
     this.emigration();
     loansDaily(ctx);
     bankingDaily(ctx);
     insolvencyDaily(ctx);
     contractorsDaily(ctx);
-    rezone(ctx);
-    landOfficeDaily(ctx);
-    territoryDaily(ctx);
+    if (!real) {
+      rezone(ctx);
+      landOfficeDaily(ctx);
+      territoryDaily(ctx);
+    }
     governmentsDaily(ctx);
-    partiesDaily(ctx);
-    electionsDaily(ctx);
-    campaignDaily(ctx);
-    campaignEventsDaily(ctx);
-    for (const e of s.elections) if (e.status === 'campaign') campaignAds(ctx, e);
-    councilDaily(ctx);
-    regimeDaily(ctx);
+    if (!real) {
+      partiesDaily(ctx);
+      electionsDaily(ctx);
+      campaignDaily(ctx);
+      campaignEventsDaily(ctx);
+      for (const e of s.elections) if (e.status === 'campaign') campaignAds(ctx, e);
+      councilDaily(ctx);
+      regimeDaily(ctx);
+    }
     crimeDaily(ctx);
     adsDaily(ctx);
     mediaDaily(ctx);
@@ -359,6 +377,7 @@ export class Simulation {
     developmentDaily(ctx);
     crowdDaily(ctx);
     appsDaily(ctx);
+    if (s.mode === 'bellevue') bellevueDaily(ctx);
   }
 
   /** People sitting near each other talk now and then (and talk politics, if they care). */
@@ -492,7 +511,7 @@ export class Simulation {
   }
 
   /** Take someone out of the world (died or moved away). */
-  private remove(p: Person): void {
+  remove(p: Person): void {
     const ctx = this.ctx;
     const s = ctx.s;
     for (const c of s.contracts.filter((c) => c.person === p.id)) endContract(ctx, c, '');

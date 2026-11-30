@@ -44,17 +44,17 @@ const LAMP_SPACING = 30;
 
 /** Roads without curbs or sidewalks: country roads and unpaved (dirt) tracks. */
 export function roughRoad(e: Pick<RoadEdge, 'kind' | 'built'>): boolean {
-  return e.kind === 'country' || e.built === false;
+  return e.kind === 'country' || e.kind === 'freeway' || e.built === false;
 }
 
 /** Shoulder/sidewalk width the renderer uses next to the road surface. */
 export function shoulderOf(e: Pick<RoadEdge, 'kind' | 'built'>): number {
-  return e.kind === 'country' ? sidewalkOf('country') : e.built === false ? 0.9 : sidewalkOf(e.kind);
+  return e.kind === 'country' || e.kind === 'freeway' ? sidewalkOf(e.kind) : e.built === false ? 0.9 : sidewalkOf(e.kind);
 }
 
 /** A paved town street (has sidewalks, lamps and furniture). */
 export function pavedStreet(e: Pick<RoadEdge, 'kind' | 'built'>): boolean {
-  return e.kind !== 'country' && e.built !== false;
+  return e.kind !== 'country' && e.kind !== 'freeway' && e.built !== false;
 }
 
 interface EdgeLayout { key: number; lamps: LampSpot[]; furniture: FurnitureSpot[] }
@@ -132,7 +132,7 @@ function layout(roads: Roads, nodeById: Map<number, RoadNode>, edgeById: Map<num
   return out;
 }
 
-const KIND_CODE = { avenue: 1, street: 2, country: 3 } as const;
+const KIND_CODE = { avenue: 1, street: 2, country: 3, freeway: 4 } as const;
 
 /** Hash of everything a street's layout depends on (its geometry and zone, and the roads at both ends). */
 function edgeKey(e: RoadEdge, A: RoadNode, B: RoadNode, zone: Zone, nodeById: Map<number, RoadNode>, edgeById: Map<number, RoadEdge>): number {

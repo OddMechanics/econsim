@@ -19,6 +19,8 @@ export const WORLD = {
  * stored (see world.ts heightAt / kindAt / fertilityAt).
  */
 export const MAP = { min: -2000, max: 4000 };
+/** The generated world's map (MAP changes while a real place such as Bellevue is loaded; see applyWorldMode). */
+export const MAP_GENERATED = { min: -2000, max: 4000 } as const;
 
 /** The countryside around the city (laid out once when the world begins, see countryside.ts). */
 export const COUNTRY = {

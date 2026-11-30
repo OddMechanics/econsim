@@ -330,3 +330,20 @@ as data, a territory claim, officials, a treasury, enforcers, and per-person rec
 - GitHub Pages: vite builds with a relative base ('./'), so the site works under any sub-path;
   .github/workflows/pages.yml builds and deploys on every push to main. Needs the repo public (or GitHub Pro) and
   Settings → Pages → Source: GitHub Actions, once. Tested the build served under /econsim/: loads, no errors.
+
+## 2026-11-29: v0.5 "Bellevue", a second world
+
+User asked: simulate Bellevue, WA realistically (no city parties), see what policies do (e.g. tax hike → tech leaves →
+city gets poor); real OSM map, today's city, policies set once at the start (no government of people), real company
+names; keep the made-up world and add a start screen to pick between them.
+
+- Map pipeline scripts/bellevue/build_map.py → public/data/bellevue.json (OSM via Overpass + AWS Terrarium elevation).
+- sim/bellevue/: map.ts (loader), world.ts (grid + real roads, freeway kind), setup.ts (buildings, firms, 2,635 residents,
+  ~1,100 commuters, 12 real anchor employers), companies.ts (location logit, weekly moves), fiscal.ts ($430M budget,
+  calibrated day 3; city manager cuts services), daily.ts (incomes, commuters, moves, snapshots), regional.ts (off-map
+  customers for shops, restaurants, Overlake, yards, depots), policy.ts (fields + presets).
+- Engine: mutable MAP bounds, off-map step for commuters/out-workers, freeways in routing, Bellevue mode skips politics.
+- UI: start screen + policy screen (startscreen.ts), 🏙 Bellevue report (bvreport.ts), clock shows season/year, Menu button.
+- Found and fixed: unemployment climbed 1.5% → 7% in 10 days under today's rules because restaurants/hospital/yards had no
+  regional customers and laid people off; regional.ts fixes it.
+- Rendering of the real map: done by a helper agent (see its notes when integrated).

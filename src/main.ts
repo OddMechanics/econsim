@@ -3,26 +3,70 @@ import { AUTOSAVE_SECONDS, NIGHT } from './sim/config';
 import { dayOf, formatTime, isNight } from './sim/ctx';
 import { deserialize, serialize } from './sim/save';
 import { createState, Simulation } from './sim/sim';
+import { hasBellevueMap, loadBellevueMap } from './sim/bellevue/map';
+import { createBellevueState } from './sim/bellevue/setup';
+import { PRESETS, withPreset } from './sim/bellevue/policy';
+import { showLoading, showPolicyScreen, showStartScreen, type StartChoice } from './ui/startscreen';
 import { WorldRenderer } from './render/renderer';
 import { downloadFile, getSave, pickFile, putSave } from './ui/storage';
 import { UI, type ViewMode } from './ui/ui';
 
 const AUTOSAVE_KEY = 'autosave-v4';
+const BELLEVUE_KEY = 'autosave-bellevue-v1';
 const TICK_SECONDS = 60; // one tick is one game minute
 const FRAME_BUDGET_MS = 24; // per frame, for the simulation
 const FAST_BUDGET_MS = 150; // per frame while skipping ahead or with the 3D view off (the panels redraw ~6×/s)
 const PEEK_MS = 1000; // while skipping with the view on, draw the city once a second
 
+/** "day 12" from a save's first few hundred characters (without parsing the whole thing). */
+function savedDay(json: string | null): string | null {
+  if (!json) return null;
+  const m = /"tick":(\d+)/.exec(json.slice(0, 2000));
+  return m ? `day ${dayOf(+m[1]) + 1}` : 'saved';
+}
+
+async function bellevueMapReady(): Promise<void> {
+  if (hasBellevueMap()) return;
+  const done = showLoading('Loading the map of Bellevue…');
+  try { await loadBellevueMap(`${import.meta.env.BASE_URL}data/bellevue.json`); } finally { done(); }
+}
+
 async function start(): Promise<void> {
-  // resume the last world if there is one, so a forgotten save isn't lost
+  // the start screen: which world, continue or new (?world=bellevue|made-up skips it, for links and tests)
+  const params = new URLSearchParams(location.search);
+  const savedMadeUp = await getSave(AUTOSAVE_KEY);
+  const savedBellevue = await getSave(BELLEVUE_KEY);
+  let choice: StartChoice;
+  const want = params.get('world');
+  if (want === 'bellevue') {
+    const preset = PRESETS.find((p) => p.name.toLowerCase().includes((params.get('preset') ?? '').toLowerCase()) && params.get('preset')) ?? undefined;
+    choice = savedBellevue && !params.has('new') ? { world: 'bellevue', fresh: false } : { world: 'bellevue', fresh: true, policy: withPreset(preset?.policy ?? {}) };
+  } else if (want === 'made-up') choice = { world: 'made-up', fresh: !savedMadeUp || params.has('new') };
+  else choice = await showStartScreen({ madeUp: savedDay(savedMadeUp), bellevue: savedDay(savedBellevue) });
+
+  const world = choice.world;
+  const key = world === 'bellevue' ? BELLEVUE_KEY : AUTOSAVE_KEY;
   let sim: Simulation;
   let resumed = false;
-  const saved = await getSave(AUTOSAVE_KEY);
-  try {
-    sim = new Simulation(saved ? deserialize(saved) : createState(randomSeed()));
-    resumed = !!saved;
-  } catch {
-    sim = new Simulation(createState(randomSeed()));
+  if (world === 'bellevue') {
+    await bellevueMapReady();
+    const fresh = () => {
+      const done = showLoading('Building Bellevue as it is today…');
+      try { return new Simulation(createBellevueState(randomSeed(), choice.world === 'bellevue' && choice.fresh ? choice.policy : withPreset({}))); } finally { done(); }
+    };
+    try {
+      sim = !choice.fresh && savedBellevue ? new Simulation(deserialize(savedBellevue)) : fresh();
+      resumed = !choice.fresh;
+    } catch {
+      sim = fresh();
+    }
+  } else {
+    try {
+      sim = new Simulation(!choice.fresh && savedMadeUp ? deserialize(savedMadeUp) : createState(randomSeed()));
+      resumed = !choice.fresh && !!savedMadeUp;
+    } catch {
+      sim = new Simulation(createState(randomSeed()));
+    }
   }
 
   const canvas = document.getElementById('scene') as HTMLCanvasElement;
@@ -39,7 +83,7 @@ async function start(): Promise<void> {
 
   const autosave = async () => {
     lastAutosave = performance.now();
-    if (await putSave(AUTOSAVE_KEY, serialize(sim.state))) ui.markSaved();
+    if (await putSave(key, serialize(sim.state))) ui.markSaved();
   };
   const swap = (next: Simulation) => {
     sim = next;
@@ -68,16 +112,34 @@ async function start(): Promise<void> {
       const text = await pickFile();
       if (!text) return;
       try {
-        swap(new Simulation(deserialize(text)));
+        const state = deserialize(text.includes('"mode":"bellevue"') ? (await bellevueMapReady(), text) : text);
+        // a save from the other kind of world: open it in its own place
+        if ((state.mode === 'bellevue') !== (world === 'bellevue')) {
+          await putSave(state.mode === 'bellevue' ? BELLEVUE_KEY : AUTOSAVE_KEY, text);
+          location.href = `${location.pathname}?world=${state.mode === 'bellevue' ? 'bellevue' : 'made-up'}`;
+          return;
+        }
+        swap(new Simulation(state));
         ui.toast(`Loaded a world at day ${dayOf(sim.tick) + 1}.`);
       } catch (e) {
         ui.toast(String((e as Error).message));
       }
     },
-    newWorld: () => {
+    newWorld: async () => {
+      if (world === 'bellevue') {
+        const policy = await showPolicyScreen();
+        if (!policy) return;
+        swap(new Simulation(createBellevueState(randomSeed(), policy)));
+        ui.toast('A new run of Bellevue, with your rules.');
+        return;
+      }
       if (!confirm('Start a new world? The current one is kept only if you saved it to a file.')) return;
       swap(new Simulation(createState(randomSeed())));
       ui.toast('A new group of settlers arrived.');
+    },
+    menu: async () => {
+      await autosave();
+      location.href = location.pathname;
     },
   });
   (window as unknown as { __econsim: unknown }).__econsim = { renderer, ui, get sim() { return sim; } };

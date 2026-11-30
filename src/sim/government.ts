@@ -26,7 +26,7 @@ import { tally } from './stats';
 
 // ------------------------------------------------------------------ territory
 
-const COLS = Math.ceil((MAP.max - MAP.min) / POLITICS.cell);
+let COLS = Math.ceil((MAP.max - MAP.min) / POLITICS.cell);
 
 /** The territory cell a point is in (cells cover the whole map, the countryside too); -1 off the map. */
 export function cellOf(x: number, y: number): number {
@@ -39,7 +39,13 @@ export function cellCenter(cell: number): [number, number] {
   return [MAP.min + ((cell % COLS) + 0.5) * POLITICS.cell, MAP.min + (Math.floor(cell / COLS) + 0.5) * POLITICS.cell];
 }
 
-export const TERRITORY_COLS = COLS;
+export let TERRITORY_COLS = COLS;
+
+/** After the map's bounds change (a different kind of world was loaded): cells are counted across the new map. */
+export function refreshTerritoryCols(): void {
+  COLS = Math.ceil((MAP.max - MAP.min) / POLITICS.cell);
+  TERRITORY_COLS = COLS;
+}
 
 /** Runtime index: cell -> polity ids claiming it (rebuilt when claims change). */
 const claimIndex = new WeakMap<object, { key: string; map: Map<number, number[]> }>();

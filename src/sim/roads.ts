@@ -20,7 +20,7 @@ import { streetName } from './names';
 import { inGrid, kindAt, lineClear, mapSize, onLand, tileOf, useTile, walkable, wildPath } from './world';
 
 export function sidewalkOf(kind: RoadKind): number {
-  return kind === 'country' ? 0.6 : ROAD.sidewalk;
+  return kind === 'country' ? 0.6 : kind === 'freeway' ? 1.2 : ROAD.sidewalk;
 }
 
 /** Distance from a road's centerline to the outer edge of its sidewalk. */
@@ -81,7 +81,9 @@ export const landHooks = {
 };
 
 const CELL = 60;
-interface Index { ver: number; lots: Map<number, number[]>; edges: Map<number, number[]>; adj: Map<number, { to: number; edge: number; cost: number; dirt: boolean }[]> }
+/** Route cost per metre on a freeway, by car, relative to a side street (about 100 vs 40 km/h). */
+const DRIVE_FREEWAY = 0.4;
+interface Index { ver: number; lots: Map<number, number[]>; edges: Map<number, number[]>; adj: Map<number, { to: number; edge: number; cost: number; dirt: boolean; fw: boolean; fast: number }[]> }
 const indexes = new WeakMap<object, Index>();
 
 function cellKey(cx: number, cy: number): number {
@@ -139,10 +141,13 @@ function indexEdge(ctx: Ctx, ix: Index, e: RoadEdge): void {
   }
   const cost = e.len * (e.kind === 'country' ? 1.05 : 1);
   const dirt = e.built === false;
+  // freeways are for cars only, and much faster to drive; avenues a little faster than side streets
+  const fw = e.kind === 'freeway';
+  const fast = fw ? DRIVE_FREEWAY : e.kind === 'avenue' ? 0.75 : 1;
   if (!ix.adj.has(e.a)) ix.adj.set(e.a, []);
   if (!ix.adj.has(e.b)) ix.adj.set(e.b, []);
-  ix.adj.get(e.a)!.push({ to: e.b, edge: e.id, cost, dirt });
-  ix.adj.get(e.b)!.push({ to: e.a, edge: e.id, cost, dirt });
+  ix.adj.get(e.a)!.push({ to: e.b, edge: e.id, cost, dirt, fw, fast });
+  ix.adj.get(e.b)!.push({ to: e.a, edge: e.id, cost, dirt, fw, fast });
 }
 
 function nearbyIds(m: Map<number, number[]>, x: number, y: number, r: number): Set<number> {
@@ -740,6 +745,7 @@ export function nearestRoadPoint(ctx: Ctx, x: number, y: number, maxR = 400): { 
   for (let r = 60; r <= maxR * 2; r *= 2) {
     for (const id of nearbyIds(ix.edges, x, y, r)) {
       const e = ctx.edgeById.get(id)!;
+      if (e.kind === 'freeway') continue; // nobody starts or ends a trip on a freeway (they get on at a ramp)
       const a = ctx.nodeById.get(e.a)!, b = ctx.nodeById.get(e.b)!;
       const q = pointSegDist(x, y, a.x, a.y, b.x, b.y);
       if (!best || q.d < best.d) best = { edge: e, t: q.t, x: q.x, y: q.y, d: q.d };
@@ -790,7 +796,9 @@ function astar(ctx: Ctx, starts: { node: number; cost: number }[], goals: Map<nu
     }
     return top;
   };
-  const h = (id: number) => { const n = ctx.nodeById.get(id)!; return Math.hypot(n.x - gx, n.y - gy); };
+  // (by car the cheapest metre is a freeway's, so the straight-line guess is scaled to stay a lower bound)
+  const hk = mode === 'drive' ? DRIVE_FREEWAY : 1;
+  const h = (id: number) => { const n = ctx.nodeById.get(id)!; return Math.hypot(n.x - gx, n.y - gy) * hk; };
   for (const s of starts) { g.set(s.node, s.cost); prev.set(s.node, -1); push(s.node, s.cost + h(s.node)); }
   let bestGoal = -1, bestCost = Infinity;
   while (open.length) {
@@ -799,7 +807,8 @@ function astar(ctx: Ctx, starts: { node: number; cost: number }[], goals: Map<nu
     const gn = g.get(n)!;
     if (goals.has(n) && gn + goals.get(n)! < bestCost) { bestCost = gn + goals.get(n)!; bestGoal = n; }
     for (const nb of ix.adj.get(n) ?? []) {
-      const ng = gn + (nb.dirt ? nb.cost * dirtCost : nb.cost);
+      if (nb.fw && mode === 'walk') continue;
+      const ng = gn + (nb.dirt ? nb.cost * dirtCost : nb.cost) * (mode === 'drive' ? nb.fast : 1);
       if (ng < (g.get(nb.to) ?? Infinity)) {
         g.set(nb.to, ng);
         prev.set(nb.to, n);

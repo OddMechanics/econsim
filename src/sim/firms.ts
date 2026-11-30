@@ -199,7 +199,7 @@ export function chainsDaily(ctx: Ctx): void {
   }
 }
 
-function initPrices(f: Firm, owner: Person): void {
+export function initPrices(f: Firm, owner: Person): void {
   const def = BUILDINGS[f.kind];
   if (def.output) f.prices[def.output] = Math.max(owner.prices[def.output].p, owner.bidSeen[def.output]) * 1.1;
   if (def.service === 'retail') for (const g of RETAIL_GOODS) f.prices[g] = owner.prices[g].p * 1.45;

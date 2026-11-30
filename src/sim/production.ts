@@ -207,6 +207,8 @@ export function serviceRate(ctx: Ctx, market: 'Soft' | 'Pro'): number {
 }
 
 function billClients(ctx: Ctx, f: Firm, role: Role): void {
+  // a big employer's work here is billed by its head office (it doesn't compete in the city's services market)
+  if (f.anchor) return;
   const day = Math.floor(ctx.s.tick / 1440);
   const d = (ctx.s.data ??= {});
   if (d.svcDay !== day) {

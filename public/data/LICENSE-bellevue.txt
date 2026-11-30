@@ -1,0 +1,12 @@
+bellevue.json: the map of Bellevue, Washington used by the Bellevue world.
+
+Map data (c) OpenStreetMap contributors, available under the Open Database
+License (ODbL) 1.0: https://www.openstreetmap.org/copyright
+This file is a Derivative Database of OpenStreetMap data (roads, water, land
+use, building footprints and names, light rail), simplified and projected to
+metres; it is made available under the same licence (ODbL).
+
+Elevation: AWS Terrain Tiles (Mapzen terrarium format), from public-domain
+sources including USGS 3DEP: https://registry.opendata.aws/terrain-tiles/
+
+Built by scripts/bellevue/build_map.py.

@@ -87,6 +87,7 @@ function countryKind(w: World, x: number, y: number): TileKind {
 /** What the ground is anywhere on the map. */
 export function kindAt(w: World, x: number, y: number): TileKind {
   if (inGrid(w, x, y)) return w.kind[tileOf(w, x, y)];
+  if (w.mode) return 'grass';
   return countryKind(w, x, y);
 }
 
@@ -427,6 +428,8 @@ function wildPathSearch(w: World, sx: number, sy: number, tx: number, ty: number
 /** Terrain height at a point anywhere on the map (the countryside's is computed). */
 export function heightAt(w: World, x: number, y: number): number {
   const S = w.size * w.tile;
+  // a real place's map: beyond its edge the land carries on at the edge's height
+  if (w.mode) return gridHeight(w, x, y);
   if (x < -w.tile / 2 || y < -w.tile / 2 || x > S + w.tile / 2 || y > S + w.tile / 2) return countryHeight(w, x, y);
   return gridHeight(w, x, y);
 }

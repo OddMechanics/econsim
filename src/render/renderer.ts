@@ -15,7 +15,7 @@ import { BUILDINGS, invWeight } from '../sim/goods';
 import { FLOOR_H, stationsOf } from '../sim/layout';
 import type { Simulation } from '../sim/sim';
 import type { Building, Person } from '../sim/types';
-import { GATE } from '../sim/types';
+import { GATE, OFFMAP } from '../sim/types';
 import { heightAt, inGrid } from '../sim/world';
 import { BuildingRenderer, standHeight, type BuildingLook } from './buildings';
 import { AdRenderer } from './ads';
@@ -29,6 +29,8 @@ import { drapedLot, settledLot } from './farmLayout';
 import { SETTLE_LIFT, settleWeight } from './settle';
 import { VehicleRenderer, type VehicleVisual } from './vehicles';
 import { CameraController, type CameraMode, type Subject } from './camera';
+import { BV_START, BellevueView } from './bellevue/view';
+import type { SceneLight } from './bellevue/shaders';
 
 export type Selection = { type: 'person' | 'building' | 'firm'; id: number } | null;
 
@@ -72,14 +74,22 @@ export class WorldRenderer {
   private hemi: HemisphericLight;
   private shadows: ShadowGenerator;
   private glow: GlowLayer;
-  private terrain: TerrainRenderer;
+  // the made-up world's renderers (not made for a real place's map: see `bv`)
+  private terrain!: TerrainRenderer;
   /** Trees and boulders out in the countryside. */
-  private country: CountryNature;
+  private country!: CountryNature;
   /** Crops, pastures, fences, herds and tractors on the countryside's farms. */
-  private fields: FieldRenderer;
-  private roads: RoadRenderer;
-  private buildings: BuildingRenderer;
-  private ads: AdRenderer;
+  private fields!: FieldRenderer;
+  private roads!: RoadRenderer;
+  private buildings!: BuildingRenderer;
+  private ads!: AdRenderer;
+  private classic = false;
+  /** The Bellevue world's view (real terrain, streets and buildings), instead of the renderers above. */
+  private bv: BellevueView | null = null;
+  private readonly bvLight: SceneLight = {
+    cam: new Vector3(), sunDir: new Vector3(), sunCol: new Color3(), sky: new Color3(), ground: new Color3(), hemiDir: new Vector3(),
+    fogColor: new Color3(), fogDensity: 0, night: 0,
+  };
   private people: PeopleRenderer;
   private vehicles: VehicleRenderer;
   private ring: Mesh;
@@ -126,13 +136,8 @@ export class WorldRenderer {
     this.glow = new GlowLayer('glow', scene, { mainTextureRatio: 0.5 });
     this.glow.intensity = 0;
 
-    this.terrain = new TerrainRenderer(scene, this.shadows, sim.state.world);
-    this.country = new CountryNature(scene, this.shadows, (x, y) => this.terrain.groundY(x, y), (x, y) => this.terrain.natureKind(x, y));
-    this.country.setWorld(sim.state.world, this.terrain.noiseSeed);
-    this.fields = new FieldRenderer(scene, this.shadows);
-    this.roads = new RoadRenderer(scene, this.shadows);
-    this.buildings = new BuildingRenderer(scene, this.shadows);
-    this.ads = this.makeAds();
+    if (sim.state.world.mode === 'bellevue') this.makeBellevue();
+    else this.makeClassic();
     this.people = new PeopleRenderer(scene, this.shadows);
     this.vehicles = new VehicleRenderer(scene, this.shadows);
     this.glow.addExcludedMesh(this.vehicles.coneMesh);
@@ -157,6 +162,37 @@ export class WorldRenderer {
     window.addEventListener('resize', () => this.engine.resize());
   }
 
+  /** The made-up world's renderers. */
+  private makeClassic(): void {
+    const scene = this.scene, sim = this.sim;
+    this.terrain = new TerrainRenderer(scene, this.shadows, sim.state.world);
+    this.country = new CountryNature(scene, this.shadows, (x, y) => this.terrain.groundY(x, y), (x, y) => this.terrain.natureKind(x, y));
+    this.country.setWorld(sim.state.world, this.terrain.noiseSeed);
+    this.fields = new FieldRenderer(scene, this.shadows);
+    this.roads = new RoadRenderer(scene, this.shadows);
+    this.buildings = new BuildingRenderer(scene, this.shadows);
+    this.ads = this.makeAds();
+    this.classic = true;
+  }
+
+  private disposeClassic(): void {
+    if (!this.classic) return;
+    this.terrain.dispose();
+    this.country.dispose();
+    this.fields.dispose();
+    this.roads.dispose();
+    this.buildings.dispose();
+    this.ads.dispose();
+    this.classic = false;
+  }
+
+  /** Bellevue: the real map's ground, streets and buildings (one view), and a camera for a 15 km city. */
+  private makeBellevue(): void {
+    this.bv = new BellevueView(this.scene, this.sim.state.world, this.sim);
+    for (const m of this.bv.flatMeshes) this.glow.addExcludedMesh(m);
+    this.cam.setMaxRadius(26000);
+  }
+
   private makeAds(): AdRenderer {
     const ads = new AdRenderer(this.scene, this.shadows);
     // wall ads sit on their building's own ground (on slopes)
@@ -176,6 +212,29 @@ export class WorldRenderer {
     this.sim = sim;
     this.selection = null;
     this.cutaway = null;
+    if (sim.state.world.mode === 'bellevue') {
+      this.disposeClassic();
+      if (this.bv) this.bv.setSim(sim);
+      else this.makeBellevue();
+      this.cam.setMode('free');
+      this.focusOnSquare();
+      return;
+    }
+    if (this.bv) {
+      this.bv.dispose();
+      this.bv = null;
+      this.cam.setMaxRadius(1700);
+      this.camera.maxZ = 7000;
+      this.scene.fogDensity = 0.00055;
+    }
+    if (!this.classic) {
+      this.makeClassic();
+      this.natureVer = -1;
+      this.clock.fields = 99;
+      this.cam.setMode('free');
+      this.focusOnSquare();
+      return;
+    }
     this.terrain.setWorld(sim.state.world);
     this.country.setWorld(sim.state.world, this.terrain.noiseSeed);
     this.clock.fields = 99;
@@ -191,6 +250,7 @@ export class WorldRenderer {
   }
 
   private focusOnSquare(): void {
+    if (this.bv) { this.focusOn(BV_START.x, BV_START.y, BV_START.radius); return; }
     const c = this.sim.state.center;
     if (c) this.focusOn(c.x, c.y, 260);
   }
@@ -203,6 +263,7 @@ export class WorldRenderer {
   // ------------------------------------------------------------ per frame
 
   render(alpha: number, dtReal: number, gameSecondsPerSecond: number): void {
+    if (this.bv) { this.renderBellevue(this.bv, alpha, dtReal, gameSecondsPerSecond); return; }
     const s = this.sim.state;
     const time = performance.now() / 1000;
     this.clock.nature += dtReal;
@@ -245,6 +306,59 @@ export class WorldRenderer {
     mark('people');
     this.updateVehicles(alpha, time, gameSecondsPerSecond);
     this.cam.update(dtReal, this.cameraSubject(alpha));
+    this.updateSelection(alpha);
+    mark('misc');
+    this.scene.render();
+    mark('draw');
+    this.updateBubbles();
+  }
+
+  /**
+   * Bellevue: people and cars this far from the view are smaller than a pixel
+   * (the map is 15 km across), so they aren't drawn: none from high up, only
+   * those within a few view distances closer in.
+   */
+  private tooFar(x: number, y: number): boolean {
+    const r = this.cam.viewDistance;
+    if (r > 2000) return true;
+    const t = this.camera.target;
+    const dx = x - t.x, dy = y - t.z, lim = Math.max(500, r * 2);
+    return dx * dx + dy * dy > lim * lim;
+  }
+
+  /** A frame of the Bellevue world. */
+  private renderBellevue(bv: BellevueView, alpha: number, dtReal: number, gameSecondsPerSecond: number): void {
+    const s = this.sim.state;
+    const time = performance.now() / 1000;
+    const perf = this.perf;
+    let t = performance.now();
+    const mark = (k: string) => { const n = performance.now(); perf[k] = (perf[k] ?? 0) * 0.9 + (n - t) * 0.1; t = n; };
+    this.updateLighting(s.tick + alpha);
+    this.updatePoliticsMap();
+    mark('buildings');
+    this.updatePeople(alpha, time);
+    mark('people');
+    this.updateVehicles(alpha, time, gameSecondsPerSecond);
+    this.cam.update(dtReal, this.cameraSubject(alpha));
+    // a 15 km map: the far plane out to the horizon, the near plane (depth precision) by the viewing distance
+    const cam = this.camera, r = cam.radius;
+    cam.maxZ = 90000;
+    cam.minZ = this.cam.mode === 'walk' ? 0.25 : Math.min(120, Math.max(0.3, r * 0.012));
+    if (this.cam.mode !== 'walk') cam.panningSensibility = Math.min(4000, Math.max(0.25, 10400 / Math.max(3, r)));
+    // a light haze that thins as you zoom out, so the whole city stays visible
+    this.scene.fogDensity = Math.min(0.00032, 0.32 / (r + 900));
+    const l = this.bvLight;
+    l.cam.copyFrom(cam.globalPosition);
+    l.sunDir.copyFrom(this.sun.direction).normalize();
+    this.sun.diffuse.scaleToRef(this.sun.intensity, l.sunCol);
+    this.hemi.diffuse.scaleToRef(this.hemi.intensity, l.sky);
+    this.hemi.groundColor.scaleToRef(this.hemi.intensity, l.ground);
+    l.hemiDir.copyFrom(this.hemi.direction).normalize();
+    l.fogColor.copyFrom(this.scene.fogColor);
+    l.fogDensity = this.scene.fogDensity;
+    l.night = this.nightLevel;
+    const pix = (Math.tan(cam.fov / 2) * 2 / Math.max(1, this.engine.getRenderHeight())) * 0.75;
+    bv.update(dtReal, l, ((s.tick + alpha) % MINUTES_PER_DAY) / 60, pix, r, (v) => this.project(v));
     this.updateSelection(alpha);
     mark('misc');
     this.scene.render();
@@ -409,6 +523,7 @@ export class WorldRenderer {
 
   refreshOwnership(): void {
     const ctx = this.sim.ctx;
+    if (!this.classic) return;
     if (!this.ownership) { this.roads.setLotOverlay(null, () => null); return; }
     this.roads.setLotOverlay(this.sim.state.roads.lots, (lot) => {
       const p = ctx.byId.get(lot.owner) ?? ctx.byId.get(ctx.fById.get(lot.owner)?.owner ?? -1);
@@ -432,6 +547,7 @@ export class WorldRenderer {
       const p = this.sim.ctx.byId.get(sel.id);
       if (p && p.inside >= 0 && this.camera.radius < 140) id = p.inside;
     }
+    if (!this.classic) id = null; // the real buildings don't open up
     if (id !== this.cutaway) {
       this.cutaway = id;
       this.buildings.setCutaway(id);
@@ -442,6 +558,7 @@ export class WorldRenderer {
     const ctx = this.sim.ctx;
     const w = this.sim.state.world;
     const out = this.personVisuals;
+    const bv = this.bv;
     out.length = 0;
     if (!this.showMovers) { this.people.update(out, time, 1); return; }
     const selId = this.selection?.type === 'person' ? this.selection.id : -1;
@@ -449,8 +566,10 @@ export class WorldRenderer {
       if (p.driving >= 0) continue; // drawn in the vehicle
       // away at the regional hospital outside the map (parked at the far gate meanwhile): not drawn
       if (p.ill?.admitted === GATE || p.task?.steps[p.task.i]?.k === 'away') continue;
+      if (bv && p.inside === OFFMAP) continue; // off the map (commuters at home, residents at work elsewhere)
       let z = 0;
       const x = p.px + (p.x - p.px) * alpha, y = p.py + (p.y - p.py) * alpha;
+      if (bv && p.id !== selId && this.tooFar(x, y)) continue;
       if (p.inside >= 0) {
         const b = ctx.bById.get(p.inside);
         if (!b) continue;
@@ -459,17 +578,17 @@ export class WorldRenderer {
         const open = st?.outside || !b.built || this.cutaway === b.id || (b.host !== undefined && this.cutaway === b.host);
         if (!open) continue;
         const ly = (st ? st.floor * FLOOR_H : 0) + standHeight(b);
-        z = heightAt(w, b.x, b.y) + ly; // (a trailer's floor is up on blocks)
+        z = (bv ? bv.groundY(b.x, b.y) : heightAt(w, b.x, b.y)) + ly; // (a trailer's floor is up on blocks)
         // a building on unleveled countryside ground is bent to meet it (settle.ts): so are the people in it
         const lot = ctx.lotById.get(b.lot);
-        if (lot && settledLot(b.kind, lot.w, lot.d, !inGrid(w, lot.x, lot.y), b.built && !b.ruined)) {
+        if (!bv && lot && settledLot(b.kind, lot.w, lot.d, !inGrid(w, lot.x, lot.y), b.built && !b.ruined)) {
           z += (this.terrain.groundY(x, y) - heightAt(w, b.x, b.y) + SETTLE_LIFT) * settleWeight(ly);
         }
         if (p.pose === 'sleep') z += 0.5;
       } else {
         // in town people walk on raised sidewalks
         // on the sidewalk, the road, a dirt track or the ground
-        z = Math.max(-0.3, heightAt(w, x, y)) + this.roads.surfaceAt(x, y);
+        z = bv ? bv.surfaceAt(x, y) : Math.max(-0.3, heightAt(w, x, y)) + this.roads.surfaceAt(x, y);
       }
       const moving = p.x !== p.px || p.y !== p.py;
       const pose = p.pose === 'walk' && !moving ? 'stand' : p.pose;
@@ -496,11 +615,16 @@ export class WorldRenderer {
     const out = this.vehicleVisuals;
     out.length = 0;
     if (!this.showMovers) { this.vehicles.update(out, time, this.nightLevel); return; }
+    const bv = this.bv;
+    const selId = this.selection?.type === 'person' ? this.selection.id : -2;
     for (const v of this.sim.state.vehicles) {
+      if (bv && v.offmap) continue; // off the map with its owner
       const x = v.px + (v.x - v.px) * alpha, y = v.py + (v.y - v.py) * alpha;
+      if (bv && v.driver !== selId && this.tooFar(x, y)) continue;
       const moved = Math.hypot(v.x - v.px, v.y - v.py); // meters per game minute
+      const z = bv ? bv.surfaceAt(x, y, v.heading) : Math.max(-0.2, heightAt(w, x, y)) + ROAD_SURFACE.asphalt;
       out.push({
-        id: v.id, kind: v.kind, x, y, z: Math.max(-0.2, heightAt(w, x, y)) + ROAD_SURFACE.asphalt, heading: v.heading, hue: v.hue,
+        id: v.id, kind: v.kind, x, y, z, heading: v.heading, hue: v.hue,
         speed: Math.min(30, (moved / 60) * Math.min(gameSpeed, 60)),
         hasDriver: v.driver >= 0 || (!!v.trip && v.trip.phase !== 'stop'), // outside fleets' drivers aren't city people
         // company trucks and vans carry a livery (outside fleets: their own brand and color)
@@ -531,7 +655,8 @@ export class WorldRenderer {
     this.glow.intensity = 0.75 * this.nightLevel;
     this.glow.isEnabled = this.nightLevel > 0.05;
     // shadows only matter when you're close enough to see them
-    this.scene.shadowsEnabled = this.camera.radius < 650 && this.sun.intensity > 0.05;
+    // (none in Bellevue: nothing there receives them)
+    this.scene.shadowsEnabled = !this.bv && this.camera.radius < 650 && this.sun.intensity > 0.05;
     const target = this.camera.target;
     this.sun.shadowFrustumSize = Math.min(700, Math.max(40, this.camera.radius * 1.3));
     this.sun.position = target.subtract(this.sun.direction.scale(600));
@@ -557,7 +682,7 @@ export class WorldRenderer {
     } else if (sel?.type === 'building') {
       const b = ctx.bById.get(sel.id);
       if (!b) { this.selection = null; return; }
-      pos = new Vector3(b.x, heightAt(this.sim.state.world, b.x, b.y) + 0.15, b.y);
+      pos = new Vector3(b.x, (this.bv ? this.bv.groundY(b.x, b.y) : heightAt(this.sim.state.world, b.x, b.y)) + 0.15, b.y);
       this.ring.setEnabled(true);
       this.ring.position.copyFrom(pos);
       this.ring.scaling.setAll(Math.max(b.w, b.d) * 1.25);
@@ -621,7 +746,7 @@ export class WorldRenderer {
     const x = v ? v.px + (v.x - v.px) * alpha : p.px + (p.x - p.px) * alpha;
     const y = v ? v.py + (v.y - v.py) * alpha : p.py + (p.y - p.py) * alpha;
     const vis = v ? undefined : this.personVisuals.find((q) => q.id === p.id);
-    const z = vis ? vis.z : Math.max(-0.2, heightAt(w, x, y)) + (v ? ROAD_SURFACE.asphalt : 0);
+    const z = vis ? vis.z : this.bv ? this.bv.surfaceAt(x, y, v ? v.heading : undefined) : Math.max(-0.2, heightAt(w, x, y)) + (v ? ROAD_SURFACE.asphalt : 0);
     const b = !v && p.inside >= 0 ? ctx.bById.get(p.inside) : undefined;
     const st = b && p.seat >= 0 ? stationsOf(b)[p.seat] : undefined;
     const indoors = !!b && b.built && !st?.outside;
@@ -665,8 +790,8 @@ export class WorldRenderer {
       if (pick?.hit) {
         const pid = this.people.pickedId(pick);
         const vid = pid < 0 ? this.vehicles.pickedId(pick) : -1;
-        const adId = pid < 0 && vid < 0 ? this.ads.pickedId(pick) : -1;
-        const bid = pid < 0 && vid < 0 && adId < 0 ? this.buildings.pickedId(pick) : -1;
+        const adId = pid < 0 && vid < 0 && this.classic ? this.ads.pickedId(pick) : -1;
+        const bid = pid < 0 && vid < 0 && adId < 0 ? (this.bv ? this.bv.pickedBuilding(pick) : this.buildings.pickedId(pick)) : -1;
         if (adId >= 0) {
           // clicking an ad shows who paid for it
           const ad = this.sim.state.ads.find((a) => a.id === adId);

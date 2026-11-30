@@ -319,6 +319,12 @@ export class CameraController {
    */
   get viewDistance(): number { return this._mode === 'walk' ? 25 : this.camera.radius; }
 
+  /** The farthest the free and follow cameras zoom out (a bigger map needs more). */
+  setMaxRadius(r: number): void {
+    this.freeLimits.r1 = r;
+    if (this._mode === 'free' || this._mode === 'follow') this.camera.upperRadiusLimit = r;
+  }
+
   get letterbox(): boolean { return this._letterbox; }
   set letterbox(v: boolean) { this._letterbox = v; this.showOverlay(this._mode === 'cinema'); }
   get captions(): boolean { return this._captions; }

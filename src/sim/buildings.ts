@@ -23,6 +23,7 @@ export function placeOnLot(kind: BuildingKind, lot: Lot): { x: number; y: number
 export function gradeLot(ctx: Ctx, lot: Lot): void {
   const w = ctx.s.world;
   const S = w.size * w.tile;
+  if (w.mode) return; // a real place's ground is as it is (its buildings were built to fit it)
   if (lot.x < 0 || lot.y < 0 || lot.x > S || lot.y > S) return; // beyond the grid: the countryside is computed, not stored
   const base = heightAt(w, lot.x, lot.y);
   const ca = Math.cos(lot.angle), sa = Math.sin(lot.angle);

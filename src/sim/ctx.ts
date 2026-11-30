@@ -183,6 +183,7 @@ export function cityPop(ctx: Ctx): number {
   if (c && c.t === s.tick && c.n === s.people.length) return c.v;
   let v = 0;
   for (const p of s.people) {
+    if (p.commuter) continue; // lives outside the city
     const h = ctx.bById.get(p.home);
     if (!h || inGrid(s.world, h.x, h.y)) v++;
   }

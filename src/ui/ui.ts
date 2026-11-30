@@ -4,6 +4,9 @@
 // TV windows. Everything is plain DOM strings rebuilt a few times a second
 // from the simulation state.
 
+import { BellevueReport } from './bvreport';
+import { bvDate } from '../sim/bellevue/daily';
+import type { Ctx } from '../sim/ctx';
 import { cityPop, dayOf, dayStart, formatTime, minuteOfDay, nameOf } from '../sim/ctx';
 import { isRural } from '../sim/countryside';
 import { ILLNESS } from '../sim/health';
@@ -75,6 +78,8 @@ export interface UIHooks {
   save(): void;
   load(): void;
   newWorld(): void;
+  /** Back to the start screen (the world is saved first). */
+  menu(): void;
 }
 
 /** "today", "yesterday", "5 days ago" from a number of game minutes. */
@@ -120,6 +125,7 @@ export class UI {
   private net: Net;
   private tv: TV;
   private stats: StatsView;
+  private bvreport: BellevueReport;
   private polity = -1;
   /** The ad last clicked in the 3D view (its sponsor is selected; the inspector shows the ad too). */
   private pickedAd = -1;
@@ -148,11 +154,13 @@ export class UI {
       <button class="btn" data-act="net" title="Browse the Net: websites and apps run by the city's internet companies">🌐 Net</button>
       <button class="btn" data-act="tv" title="Watch what's on TV">📺 TV</button>
       <button class="btn" data-act="stats" title="Statistics: the economy, markets, people, housing, companies, government">📊 Stats</button>
+      <button class="btn bv-only" data-act="bvreport" title="What your rules are doing to Bellevue: jobs, companies, incomes, rents, the city budget">🏙 Bellevue report</button>
       <span class="spacer"></span>
       <span class="muted small save-status"></span>
       <button class="btn" data-act="save" title="Download this world as a file">Save</button>
       <button class="btn" data-act="load" title="Open a saved world file">Load</button>
-      <button class="btn" data-act="new" title="Start a fresh random world">New world</button>`;
+      <button class="btn" data-act="new" title="Start a fresh world (in Bellevue: set new rules)">New world</button>
+      <button class="btn" data-act="menu" title="Save and go back to the start screen (choose another world)">Menu</button>`;
     document.body.appendChild(top);
     this.clock = top.querySelector('.clock')!;
     this.saveStatus = top.querySelector('.save-status')!;
@@ -186,9 +194,11 @@ export class UI {
       } else if (act === 'net') this.net.toggle();
       else if (act === 'tv') this.tv.toggle();
       else if (act === 'stats') this.stats.toggle();
+      else if (act === 'bvreport') this.bvreport.toggle();
       else if (act === 'save') this.hooks.save();
       else if (act === 'load') this.hooks.load();
       else if (act === 'new') this.hooks.newWorld();
+      else if (act === 'menu') this.hooks.menu();
     });
 
     this.left = document.createElement('div');
@@ -256,6 +266,8 @@ export class UI {
     this.net = new Net(sim, (kind, id) => this.selectAndFocus(kind, id), () => (this.renderer.selection?.type === 'person' ? this.renderer.selection.id : -1), () => this.renderer.selection);
     this.tv = new TV(sim, (kind, id) => this.selectAndFocus(kind, id));
     this.stats = new StatsView(sim, (kind, id) => this.selectAndFocus(kind, id));
+    this.bvreport = new BellevueReport(sim);
+    document.body.classList.toggle('bellevue', !!sim.state.bv);
 
     const hint = document.createElement('div');
     hint.id = 'hint';
@@ -365,6 +377,8 @@ export class UI {
     this.net.setSim(sim);
     this.tv.setSim(sim);
     this.stats.setSim(sim);
+    this.bvreport.setSim(sim);
+    document.body.classList.toggle('bellevue', !!sim.state.bv);
     this.polity = -1;
     this.select(null);
     this.chartsAt = -1;
@@ -477,7 +491,7 @@ export class UI {
   /** Called every frame; the DOM refreshes a few times per second. */
   update(): void {
     const now = performance.now();
-    this.clock.textContent = formatTime(this.sim.tick);
+    this.clock.textContent = this.sim.state.bv ? `${formatTime(this.sim.tick)} · ${bvDate({ s: this.sim.state } as unknown as Ctx)}` : formatTime(this.sim.tick);
     today.update(this.sim.state);
     if (now - this.lastRender < 300) return;
     this.lastRender = now;
@@ -487,6 +501,7 @@ export class UI {
     this.net.update();
     this.tv.update();
     this.stats.update();
+    this.bvreport.update();
     if (this.lastSaved > 0) {
       const s = Math.round((now - this.lastSaved) / 1000);
       this.saveStatus.textContent = s < 5 ? 'Autosaved just now' : `Autosaved ${s < 60 ? s + 's' : Math.round(s / 60) + 'm'} ago`;
@@ -525,18 +540,21 @@ export class UI {
     const spend = (f: Firm) => Object.values(f.adSpend ?? {}).reduce((a, b) => a + (b ?? 0), 0);
     const top = s.firms.filter((f) => !f.closed && spend(f) > 0).sort((a, b) => spend(b) - spend(a)).slice(0, 3);
     const tiles: [string, string, string?][] = [
-      ['People', String(s.people.length), `${cityPop(ctx)} city · ${s.people.length - cityPop(ctx)} country`],
+      s.bv ? ['People', String(s.people.length), `${cityPop(ctx)} residents · ${s.people.length - cityPop(ctx)} commuters · each = ${s.bv.scale} real`]
+        : ['People', String(s.people.length), `${cityPop(ctx)} city · ${s.people.length - cityPop(ctx)} country`],
       ['Employed', String(s.contracts.length)],
       ['Companies', String(s.firms.filter((f) => !f.closed && f.gov === undefined).length)],
-      ['Open jobs / out of work', `${s.postings.length} / ${pct(s.people.length ? jobless / s.people.length : 0)}`],
+      s.bv ? ['Open jobs / unemployment', `${s.postings.length} / ${pct(s.bv.history.at(-1)?.unemployment ?? 0)}`]
+        : ['Open jobs / out of work', `${s.postings.length} / ${pct(s.people.length ? jobless / s.people.length : 0)}`],
       [`Online orders ${today.label()}`, String(today.get(s, 'orders'))],
       ['Ads on the street / empty spaces', `${rented} / ${vacant}`],
-      ['Renting / own home / homeless', `${last?.renters ?? 0} / ${s.people.filter((p) => p.owned.includes(p.home)).length} / ${s.people.filter((p) => p.home < 0).length}`],
+      ['Renting / own home / homeless', `${last?.renters ?? 0} / ${s.people.filter((p) => p.owned.includes(p.home)).length} / ${s.people.filter((p) => p.home < 0 && !p.commuter).length}`],
       ['Towers', String(towers.length)],
       ['Tallest building', tallest ? `${tallest.floors} floors` : '—', tallest ? `${ctx.fById.get(tallest.firm)?.name ?? BUILDINGS[tallest.kind].label}${tallest.floors > 1 ? ` · ${Math.round(tallest.floors * FLOOR_H)} m` : ''}` : ''],
       ['Cars', String(s.vehicles.filter((v) => v.kind === 'car' && v.owner !== OUTSIDE.id && !ctx.fById.get(v.owner)?.site).length)],
       ['Deaths / arrivals', `${s.counters.deaths} / ${s.counters.arrivals}`],
-      ...(g ? [['Treasury', money(treasury(ctx, g))] as [string, string], ['Government', g.label.replace(' democracy', '')] as [string, string], ['Next election', g.nextElection > 0 ? shortTime(g.nextElection) : 'none'] as [string, string]] : []),
+      ...(s.bv ? [['City budget', `$${Math.round((s.bv.fiscal.revenueYear ?? 0) / 1e6)}M a year`] as [string, string], ['City reserves', `$${Math.round(s.bv.fiscal.reserves / 1e6)}M`] as [string, string]]
+        : g ? [['Treasury', money(treasury(ctx, g))] as [string, string], ['Government', g.label.replace(' democracy', '')] as [string, string], ['Next election', g.nextElection > 0 ? shortTime(g.nextElection) : 'none'] as [string, string]] : []),
     ];
     const adv = top.length ? `<div class="tile wide"><div class="l">Top advertisers (all channels, per day)</div><div class="adv">${top.map((f) => `<span class="link" data-firm="${f.id}"><i class="dot" style="background:${hsl(f.hue, 55, 50)}"></i>${esc(f.name)} <b>${spend(f).toFixed(1)}</b></span>`).join('')}</div></div>` : '';
     return `<div class="tiles">${tiles.map(([l, v, sub]) => `<div class="tile"${l === 'Tallest building' && tallest ? ` data-building="${tallest.id}" style="cursor:pointer"` : ''}><div class="v${v.length > 9 ? ' sm' : ''}">${v}</div><div class="l">${l}${sub ? `<br>${esc(sub)}` : ''}</div></div>`).join('')}${adv}</div>`;
