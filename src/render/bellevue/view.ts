@@ -10,6 +10,7 @@ import { bellevueMap } from '../../sim/bellevue/map';
 import type { Simulation } from '../../sim/sim';
 import type { Building, World } from '../../sim/types';
 import { BellevueBuildings } from './buildings';
+import { BellevueDetail } from './detail';
 import { BellevueGround } from './ground';
 import { BellevueRoads } from './roads';
 import type { SceneLight } from './shaders';
@@ -28,6 +29,8 @@ export class BellevueView {
   readonly ground: BellevueGround;
   readonly roads: BellevueRoads;
   readonly buildings: BellevueBuildings;
+  /** The made-up world's detailed renderers, near the camera. */
+  readonly detail: BellevueDetail;
   private sim!: Simulation;
   /** Real building index -> the sim building standing for it (the tower, not its units). */
   private realToB = new Map<number, number>();
@@ -45,7 +48,8 @@ export class BellevueView {
     const t2 = performance.now();
     this.buildings = new BellevueBuildings(scene, m, this.ground);
     const t3 = performance.now();
-    this.buildMs = { ground: t1 - t0, roads: t2 - t1, buildings: t3 - t2 };
+    this.detail = new BellevueDetail(scene, m, this.ground, { buildings: this.buildings, roads: this.roads }, sim);
+    this.buildMs = { ground: t1 - t0, roads: t2 - t1, buildings: t3 - t2, detail: performance.now() - t3 };
 
     this.labelBox = document.createElement('div');
     this.labelBox.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2;pointer-events:none;';
@@ -77,6 +81,7 @@ export class BellevueView {
     this.realToB.clear();
     for (const b of sim.state.buildings) if (b.real !== undefined && b.host === undefined) this.realToB.set(b.real, b.id);
     this.clock = 99;
+    this.detail?.setSim(sim);
   }
 
   /** Night lights from the sim: occupied homes and offices lit, empty ones dark. */
@@ -90,12 +95,14 @@ export class BellevueView {
     this.buildings.flush();
   }
 
-  update(dt: number, l: SceneLight, hour: number, pix: number, radius: number, project: (v: Vector3) => [number, number] | null): void {
+  update(dt: number, l: SceneLight, hour: number, pix: number, radius: number, target: Vector3, project: (v: Vector3) => [number, number] | null): void {
     if ((this.clock += dt) > 3) {
       this.clock = 0;
       this.syncLights();
     }
     this.buildings.update(l, byHour(RES_HOURS, hour), byHour(OFF_HOURS, hour));
+    this.detail.update(dt, l.night, hour, target, radius);
+    this.buildings.hidden.flush();
     this.roads.update(l, pix);
     for (const lb of this.labels) {
       const show = radius >= lb.min && radius <= lb.max;
@@ -112,6 +119,8 @@ export class BellevueView {
 
   /** The sim building a pick hit, or -1. */
   pickedBuilding(pick: PickingInfo): number {
+    const d = this.detail.pickedId(pick);
+    if (d >= 0) return d;
     const r = this.buildings.pickedReal(pick);
     if (r < 0) return -1;
     return this.realToB.get(r) ?? -1;
@@ -121,6 +130,7 @@ export class BellevueView {
   get flatMeshes() { return [...this.ground.meshes, ...this.roads.meshes, ...this.buildings.meshes]; }
 
   dispose(): void {
+    this.detail.dispose();
     this.ground.dispose();
     this.roads.dispose();
     this.buildings.dispose();

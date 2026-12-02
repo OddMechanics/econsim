@@ -222,6 +222,36 @@ function growInventory(ctx: Ctx, f: Firm): void {
   }
 }
 
+/**
+ * A city that already exists already has its ads: each ad company starts with about `per` spaces (screens and
+ * wall ads downtown, sidewalk panels and columns, billboards), and most are rented by the city's businesses,
+ * the ones that sell to people first, for the next one to three weeks.
+ */
+export function seedStreetAds(ctx: Ctx, owners: Firm[], per: number): void {
+  for (const f of owners) {
+    for (let k = 0, made = 0; k < per * 3 && made < per; k++) {
+      const r = ctx.rng.next();
+      const spot = (r < 0.2 ? screenSpot(ctx) : r < 0.35 ? columnSpot(ctx) : r < 0.55 ? wallSpot(ctx) : r < 0.8 ? panelSpot(ctx) : null) ?? billboardSpot(ctx);
+      if (!spot) continue;
+      const slots = spot.kind === 'screen' ? 4 : spot.kind === 'column' ? 3 : 1;
+      for (let i = 0; i < slots; i++) addAd(ctx, { ...spot, sponsor: -1, headline: '', tagline: '', hue: f.hue, topic: 'product', expires: NEVER, owner: f.id, slot: i, slots });
+      made += slots;
+    }
+  }
+  const buyers = ctx.s.firms.filter((f) => !f.closed && f.sites.length && (consumerFacing(f) || f.anchor));
+  if (!buyers.length) return;
+  for (const a of ctx.s.ads) {
+    if (a.sponsor >= 0 || a.owner === undefined || !ctx.rng.chance(0.75)) continue;
+    const f = buyers[Math.floor(ctx.rng.next() * buyers.length)];
+    a.sponsor = f.id;
+    a.headline = f.name;
+    a.tagline = adHeadline(ctx, f);
+    a.hue = f.hue;
+    a.topic = 'product';
+    a.expires = ctx.s.tick + Math.round((7 + ctx.rng.next() * 14) * MINUTES_PER_DAY);
+  }
+}
+
 /** The rent an ad company asks for a space (per day, rented by the week). */
 export function spaceRent(ctx: Ctx, a: AdPlacement): number {
   const f = ctx.fById.get(a.owner ?? -1);
@@ -505,12 +535,16 @@ function adMix(f: Firm, consumer: boolean, tv: boolean): Record<AdChannel, numbe
 function adHeadline(ctx: Ctx, f: Firm): string {
   const def = BUILDINGS[f.kind];
   const r = ctx.rng;
-  if (def.service === 'retail') return r.pick(['Fresh groceries daily', 'Everything you need', `Groceries from ${(f.prices.groceries ?? 2).toFixed(2)}`, 'Order online, delivered today', f.slogan]);
-  if (def.service === 'meal') return r.pick([`Dinner from ${(f.prices.meal ?? 5).toFixed(0)}`, 'Taste the difference', 'Now delivering!', f.slogan]);
-  if (def.service === 'cars') return r.pick(['Drive home today', `New cars from ${(f.prices.cars ?? 200).toFixed(0)}`, '0% financing']);
+  // prices as people read them: real dollars in Bellevue (the sim's money times its exchange rate)
+  const usd = ctx.s.bv?.dollars;
+  const money = (v: number, dp: number) => (usd ? `$${Math.round(v * usd).toLocaleString('en-US')}` : v.toFixed(dp));
+  const domain = f.site?.domain ?? `${f.name.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '')}.com`;
+  if (def.service === 'retail') return r.pick(['Fresh groceries daily', 'Everything you need', `Groceries from ${money(f.prices.groceries ?? 2, 2)}`, 'Order online, delivered today', f.slogan]);
+  if (def.service === 'meal') return r.pick([`Dinner from ${money(f.prices.meal ?? 5, 0)}`, 'Taste the difference', 'Now delivering!', f.slogan]);
+  if (def.service === 'cars') return r.pick(['Drive home today', `New cars from ${money(f.prices.cars ?? 200, 0)}`, '0% financing']);
   if (def.service === 'finance') return r.pick(['Loans for your dreams', 'Your money, safe with us', 'Banking in your pocket']);
   if (def.service === 'tv') return r.pick([`Watch ${f.channel?.name ?? f.name}`, 'News you can trust', 'Tonight at 8']);
-  if (def.service === 'net') return r.pick([`Join ${f.site?.name ?? f.name}`, f.site?.tagline ?? 'Get online', `${f.site?.domain ?? 'www'}`, 'Download the app']);
+  if (def.service === 'net') return r.pick([`Join ${f.site?.name ?? f.name}`, f.site?.tagline ?? 'Get online', domain, f.site ? 'Download the app' : 'Now hiring engineers']);
   if (def.service === 'build') return r.pick(['We build it right', 'Your next tower, built by us', 'On time, on budget']);
   if (def.service === 'freight') return 'Anything, anywhere in the city';
   if (def.service === 'ads') return 'Your ad here: call us';

@@ -30,6 +30,7 @@ import { seedRng } from '../rng';
 import { newBrain } from '../brain';
 import { commuteStart } from '../ai';
 import { firmName, slogan } from '../names';
+import { seedStreetAds } from '../advertising';
 import { GOODS, OFFMAP, type Anchor, type Building, type BuildingKind, type Firm, type Good, type Lot, type Person, type Role, type SimState, type Zone } from '../types';
 import { bellevueMap, inCityLimits, landUseAt, type BellevueMap, type RealBuilding } from './map';
 import { applyWorldMode, buildBellevueWorld, layRealRoads } from './world';
@@ -130,6 +131,8 @@ export function createBellevueState(seed: number, policy: BellevuePolicy): SimSt
   const build = new Builder(ctx, m);
   build.city(g.firm);
   populate(ctx, build, policy);
+  // ads everywhere, as in any city: the ad companies' spaces, most already rented by the city's businesses
+  seedStreetAds(ctx, s.firms.filter((f) => f.kind === 'adco'), 40);
   s.log = [];
   log(ctx, 'event', `Bellevue, Washington, ${BV.startYear}: ${Math.round(s.people.filter((p) => !p.commuter).length * BV.scale).toLocaleString('en-US')} residents and about ${Math.round((s.contracts.length * BV.scale + BV.otherJobs) / 1000)} thousand jobs. Each person you see stands for ${BV.scale} real people.`);
   log(ctx, 'law', policyLine(policy));
@@ -464,6 +467,15 @@ function populate(ctx: Ctx, build: Builder, policy: BellevuePolicy): void {
   const officeAgents = BV.jobs.office / BV.scale;
   let made = 0;
   const rest = [...free].map((id) => ctx.bById.get(id)!).sort(() => r.next() - 0.5);
+  // --- the outdoor advertising companies that own the city's billboards, screens and sidewalk panels
+  for (const name of ['Lamar Advertising', 'Outfront Media', 'Clear Channel Outdoor']) {
+    const u = rest.pop();
+    if (!u) break;
+    const f = newFirm(ctx, name, 'adco', OUTSIDE.id, 3000, { branch: 'local' });
+    occupy(ctx, f, u, 'adco', rentOffice(u));
+    f.prices.rate = 3;
+    for (let i = 0; i < 4; i++) seats.push({ f, site: u, role: i < 2 ? 'sales' : 'worker', wage: wageFor(i < 2 ? 'sales' : 'worker', i < 2 ? 70_000 : 60_000) });
+  }
   for (const u of rest) {
     if (made >= officeAgents) break;
     const tech = r.chance(0.45);

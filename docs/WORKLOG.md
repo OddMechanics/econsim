@@ -367,3 +367,9 @@ names; keep the made-up world and add a start screen to pick between them.
 - Founding: residents started dozens of businesses in 5 days (the base sim's gap logic suits an empty city). Capped in
   Bellevue at one per 1.5–4.5 days (firms.ts noteFounding, ai.ts businessOptions).
 - Visuals: sent the Bellevue renderer helper back to add near-camera detail (facades, streets, ads, trees).
+- Visuals (helper): near the camera Bellevue now uses the made-up world's renderers (facades, shop signs, detailed
+  streets with sidewalks/lamps/markings, trees from OSM land use), with the lean boxes/ribbons far away and per-building
+  hide flags so the two never overlap. 60 fps at the test views; some 20–30 ms hitches when panning fast. Malls (>120 m)
+  stay boxes. Files: src/render/bellevue/detail.ts, groundHeight.ts and hooks in buildings/roads/ads renderers.
+- Ads: Bellevue starts with Lamar, Outfront and Clear Channel and ~120 ad spaces (screens, billboards, wall ads,
+  sidewalk panels and columns), ~75% rented by local businesses (advertising.ts seedStreetAds). Ad prices show in dollars.

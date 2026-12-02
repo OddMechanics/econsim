@@ -358,7 +358,7 @@ export class WorldRenderer {
     l.fogDensity = this.scene.fogDensity;
     l.night = this.nightLevel;
     const pix = (Math.tan(cam.fov / 2) * 2 / Math.max(1, this.engine.getRenderHeight())) * 0.75;
-    bv.update(dtReal, l, ((s.tick + alpha) % MINUTES_PER_DAY) / 60, pix, r, (v) => this.project(v));
+    bv.update(dtReal, l, ((s.tick + alpha) % MINUTES_PER_DAY) / 60, pix, r, cam.target, (v) => this.project(v));
     this.updateSelection(alpha);
     mark('misc');
     this.scene.render();

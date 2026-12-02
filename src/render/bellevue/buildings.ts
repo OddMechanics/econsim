@@ -14,6 +14,8 @@ import type { BellevueGround } from './ground';
 import { buildingMaterial, HideMask, setLight, type SceneLight } from './shaders';
 
 const FLOOR = 3.5;
+/** The tower on a wide podium (m along / across the footprint's angle). */
+export const TOWER_TOP = { w: 40, d: 34 };
 const CHUNKS = 8;
 /** Downtown's core (taller defaults for buildings whose height isn't known). */
 const CORE = { x: 2900, y: 9450, r: 750 };
@@ -176,8 +178,11 @@ export class BellevueBuildings {
       b.cur = rb.i;
       b.recs.push(rb.i, v0, 0, b.ni / 3);
       if (podium !== undefined && Math.max(rb.w, rb.d) > 50) {
+        // (the podium stays when the tower is drawn in detail: see detail.ts)
+        b.cur = -1;
         this.box(b, rb.x, rb.y, rb.angle, rb.w, rb.d, podium * FLOOR, c, lit, style, false);
-        this.box(b, rb.x, rb.y, rb.angle, Math.min(rb.w, 40), Math.min(rb.d, 34), h, c, lit, style, false);
+        b.cur = rb.i;
+        this.box(b, rb.x, rb.y, rb.angle, Math.min(rb.w, TOWER_TOP.w), Math.min(rb.d, TOWER_TOP.d), h, c, lit, style, false);
       } else this.box(b, rb.x, rb.y, rb.angle, rb.w, rb.d, h, c, lit, style, rb.type === 'house');
       b.recs[b.recs.length - 2] = b.nv;
       this.where.set(rb.i, [chunkOf(rb.x, rb.y), v0, b.nv]);

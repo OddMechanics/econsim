@@ -14,7 +14,7 @@ import { Color3, Mesh, Scene, ShaderMaterial, VertexData } from '@babylonjs/core
 import type { BellevueMap } from '../../sim/bellevue/map';
 import { roadKindOf } from '../../sim/bellevue/world';
 import type { BellevueGround } from './ground';
-import { roadMaterial, setLight, type SceneLight } from './shaders';
+import { HideMask, roadMaterial, setLight, type SceneLight } from './shaders';
 
 type RGB = [number, number, number];
 const hex = (s: string): RGB => { const c = Color3.FromHexString(s); return [c.r, c.g, c.b]; };
@@ -46,11 +46,15 @@ class Buf {
   pos: number[] = [];
   col: number[] = [];
   side: number[] = [];
+  rid: number[] = [];
   idx: number[] = [];
+  /** What the next vertices belong to (an edge, or E + a node for joints; -1 = never hidden). */
+  cur = -1;
   v(x: number, y: number, z: number, c: RGB, glow: number, sx = 0, sz = 0, hw = 0): number {
     this.pos.push(x, y, z);
     this.col.push(c[0], c[1], c[2], glow);
     this.side.push(sx, sz, hw);
+    this.rid.push(this.cur);
     return this.pos.length / 3 - 1;
   }
   quad(a: number, b: number, c: number, d: number): void { this.idx.push(a, b, c, a, c, d); }
@@ -67,14 +71,23 @@ export class BellevueRoads {
   private readonly lens: Float32Array;
   private readonly grid = new Map<number, number[]>();
   private readonly nodeGrid = new Map<number, number[]>();
-  /** Joints: x, y, radius, lift. */
+  /** Joints: x, y, radius, lift, map node (-1: never drawn in detail). */
   private readonly joints: number[] = [];
   private readonly gw: number;
+  /**
+   * Edges (map road index) and junctions (E + map node index) the classic road renderer draws in detail
+   * right now: their ribbons and joints collapse.
+   */
+  readonly hidden: HideMask;
+  /** Height above the ground of the detailed streets' surface at a point (set by the detail layer). */
+  detailSurface: ((x: number, y: number, heading: number) => number) | null = null;
 
   constructor(private readonly scene: Scene, private readonly m: BellevueMap, private readonly ground: BellevueGround) {
     for (let g = 0; g < GROUPS; g++) this.mats.push(roadMaterial(scene, `bvRoadMat${g}`, ZOFF[g][0], ZOFF[g][1]));
     const roads = m.roads, nodes = m.nodes;
     const E = roads.length;
+    this.hidden = new HideMask(scene, E + nodes.length / 2);
+    for (const mat of this.mats) this.hidden.bind(mat);
     this.edges = new Float32Array(E * 7).fill(-1);
     this.lens = new Float32Array(E);
     this.gw = Math.ceil(m.size / CELL);
@@ -208,6 +221,7 @@ export class BellevueRoads {
       const ax = this.edges[o], ay = this.edges[o + 1], bx = this.edges[o + 2], by = this.edges[o + 3];
       const hw = this.edges[o + 4], g = this.edges[o + 5], bridge = this.edges[o + 6] >= 0;
       const b = buf((ax + bx) / 2, (ay + by) / 2, g);
+      b.cur = e;
       const dx = (bx - ax) / len, dy = (by - ay) / len;
       const nx = -dy, ny = dx;
       const steps = Math.max(1, Math.ceil(len / (bridge ? 4 : STEP)));
@@ -276,8 +290,10 @@ export class BellevueRoads {
         if (!hw || onBridge) continue;
         // a straight run through needs no joint
         if (cnt === 2 && dirs.length === 2 && dirs[0][0] * dirs[1][0] + dirs[0][1] * dirs[1][1] < -0.985) continue;
-        this.joint(buf(x, y, g), x, y, hw, g);
-        this.joints.push(x, y, hw, LIFT[g]);
+        const jb = buf(x, y, g);
+        jb.cur = g < 2 ? E + n : -1;
+        this.joint(jb, x, y, hw, g);
+        this.joints.push(x, y, hw, LIFT[g], g < 2 ? n : -1);
       }
     }
 
@@ -288,6 +304,7 @@ export class BellevueRoads {
         const len = Math.hypot(bx - ax, by - ay);
         if (len < 0.3) continue;
         const b = buf((ax + bx) / 2, (ay + by) / 2, 3);
+        b.cur = -1;
         const nx = -(by - ay) / len, ny = (bx - ax) / len;
         const steps = Math.max(1, Math.ceil(len / STEP));
         let pl = -1, pr = -1;
@@ -315,6 +332,7 @@ export class BellevueRoads {
       vd.indices = b.idx.length > 65535 * 3 ? Uint32Array.from(b.idx) : b.idx;
       vd.applyToMesh(mesh, false);
       mesh.setVerticesData('side', new Float32Array(b.side), false, 3);
+      mesh.setVerticesData('rid', new Float32Array(b.rid), false, 1);
       mesh.material = this.mats[g];
       mesh.isPickable = false;
       mesh.freezeWorldMatrix();
@@ -329,7 +347,7 @@ export class BellevueRoads {
       const y0 = Math.min(this.edges[o + 1], this.edges[o + 3]) - hw, y1 = Math.max(this.edges[o + 1], this.edges[o + 3]) + hw;
       this.insert(this.grid, x0, y0, x1, y1, e);
     }
-    for (let j = 0; j < this.joints.length; j += 4) {
+    for (let j = 0; j < this.joints.length; j += 5) {
       const x = this.joints[j], y = this.joints[j + 1], r = this.joints[j + 2];
       this.insert(this.nodeGrid, x - r, y - r, x + r, y + r, j);
     }
@@ -383,7 +401,7 @@ export class BellevueRoads {
   surfaceAt(x: number, y: number, heading = NaN): number {
     const k = Math.floor(y / CELL) * this.gw + Math.floor(x / CELL);
     const list = this.grid.get(k);
-    let best = NaN, score = -Infinity;
+    let best = NaN, score = -Infinity, bestE = -1;
     if (list) {
       const E = this.edges;
       for (const e of list) {
@@ -399,27 +417,69 @@ export class BellevueRoads {
         const h = bridge ? this.deck(e, t, qx, qy) : this.ground.groundY(x, y) + LIFT[E[o + 5]];
         // lined up with the heading (cars on a freeway under an overpass stay on the freeway)
         const sc = Number.isNaN(heading) ? -h : Math.abs(Math.cos(heading - Math.atan2(dx, dy))) * 10 - (bridge ? 0.5 : 0);
-        if (sc > score) { score = sc; best = h; }
+        if (sc > score) { score = sc; best = h; bestE = e; }
       }
     }
+    // (on a street drawn in detail: its asphalt, or its sidewalk)
+    if (bestE >= 0 && this.detailSurface && this.hidden.get(bestE)) return this.ground.groundY(x, y) + this.detailSurface(x, y, heading);
     if (!Number.isNaN(best)) return best;
     const nl = this.nodeGrid.get(k);
     if (nl) {
       for (const j of nl) {
         const J = this.joints;
-        if (Math.hypot(x - J[j], y - J[j + 1]) <= J[j + 2]) return this.ground.groundY(x, y) + J[j + 3];
+        if (Math.hypot(x - J[j], y - J[j + 1]) <= J[j + 2]) {
+          if (this.detailSurface && J[j + 4] >= 0 && this.hidden.get(this.edges.length / 7 + J[j + 4])) return this.ground.groundY(x, y) + this.detailSurface(x, y, heading);
+          return this.ground.groundY(x, y) + J[j + 3];
+        }
       }
+    }
+    if (this.detailSurface) {
+      // near a detailed street (its sidewalk, past the ribbon): what the detail layer says
+      const d = this.detailSurface(x, y, NaN);
+      if (d > 0.031) return this.ground.groundY(x, y) + d;
     }
     return this.ground.groundY(x, y) + 0.03;
   }
 
   update(l: SceneLight, pix: number): void {
     for (const m of this.mats) { setLight(m, l); m.setFloat('uPix', pix); }
+    this.hidden.flush();
+  }
+
+  /** Number of map roads (joints hide by edgeCount + map node index). */
+  get edgeCount(): number { return this.edges.length / 7; }
+
+  /** Is map road e drawn on a bridge (or a tunnel / too short to draw)? */
+  isBridge(e: number): boolean { return this.edges[e * 7 + 6] >= 0; }
+
+  /** The nearest point on a street or arterial (not a freeway) within `maxR` of (x, y), or null. */
+  nearestStreet(x: number, y: number, maxR: number): [number, number] | null {
+    const E = this.edges, r = Math.ceil(maxR / CELL);
+    const ci = Math.floor(x / CELL), cj = Math.floor(y / CELL);
+    let best = maxR, bx = 0, by = 0, found = false;
+    const seen = new Set<number>();
+    for (let j = cj - r; j <= cj + r; j++) for (let i = ci - r; i <= ci + r; i++) {
+      const list = this.grid.get(j * this.gw + i);
+      if (!list) continue;
+      for (const e of list) {
+        if (seen.has(e)) continue;
+        seen.add(e);
+        const o = e * 7;
+        if (E[o + 5] >= 2) continue;
+        const ax = E[o], ay = E[o + 1], dx = E[o + 2] - ax, dy = E[o + 3] - ay, L2 = dx * dx + dy * dy;
+        if (L2 < 0.01) continue;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2));
+        const qx = ax + dx * t, qy = ay + dy * t, d = Math.hypot(x - qx, y - qy);
+        if (d < best) { best = d; bx = qx; by = qy; found = true; }
+      }
+    }
+    return found ? [bx, by] : null;
   }
 
   dispose(): void {
     for (const m of this.meshes) m.dispose();
     this.meshes.length = 0;
     for (const m of this.mats) m.dispose();
+    this.hidden.dispose();
   }
 }
