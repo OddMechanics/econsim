@@ -11,7 +11,7 @@
 import { Color3, Mesh, type PickingInfo, Scene, ShaderMaterial, VertexData } from '@babylonjs/core';
 import type { BellevueMap, RealBuilding, RealType } from '../../sim/bellevue/map';
 import type { BellevueGround } from './ground';
-import { buildingMaterial, setLight, type SceneLight } from './shaders';
+import { buildingMaterial, HideMask, setLight, type SceneLight } from './shaders';
 
 const FLOOR = 3.5;
 const CHUNKS = 8;
@@ -107,6 +107,9 @@ class GBuf {
   pos = new Float32Array(3 * 4096);
   col = new Float32Array(4 * 4096);
   info = new Float32Array(4 * 4096);
+  rid = new Float32Array(4096);
+  /** The real building being added (its vertices' `rid`; -1 = never hidden). */
+  cur = -1;
   idx = new Uint32Array(3 * 8192);
   nv = 0;
   ni = 0;
@@ -116,11 +119,12 @@ class GBuf {
   v(x: number, y: number, z: number, c: RGB, lit: number, base: number, style: number, cx: number, cy: number): number {
     if (this.nv * 3 + 3 > this.pos.length) {
       const grow = (a: Float32Array) => { const b = new Float32Array(a.length * 2); b.set(a); return b; };
-      this.pos = grow(this.pos); this.col = grow(this.col); this.info = grow(this.info);
+      this.pos = grow(this.pos); this.col = grow(this.col); this.info = grow(this.info); this.rid = grow(this.rid);
     }
     const k = this.nv++;
     this.pos[k * 3] = x; this.pos[k * 3 + 1] = y; this.pos[k * 3 + 2] = z;
     this.col[k * 4] = c[0]; this.col[k * 4 + 1] = c[1]; this.col[k * 4 + 2] = c[2]; this.col[k * 4 + 3] = lit;
+    this.rid[k] = this.cur;
     this.info[k * 4] = base; this.info[k * 4 + 1] = style; this.info[k * 4 + 2] = cx; this.info[k * 4 + 3] = cy;
     return k;
   }
@@ -142,8 +146,13 @@ export class BellevueBuildings {
   private readonly where = new Map<number, [number, number, number]>();
   private readonly lit = new Map<number, number>();
 
+  /** Real buildings drawn in detail by the classic renderer right now (their boxes collapse). */
+  readonly hidden: HideMask;
+
   constructor(private readonly scene: Scene, private readonly m: BellevueMap, private readonly ground: BellevueGround) {
     this.mat = buildingMaterial(scene);
+    this.hidden = new HideMask(scene, m.buildings.length);
+    this.hidden.bind(this.mat);
     this.build();
   }
 
@@ -164,6 +173,7 @@ export class BellevueBuildings {
       const style = styleOf(rb.type, floors);
       const lit = LIT[rb.type] ?? 0.15;
       const v0 = b.nv;
+      b.cur = rb.i;
       b.recs.push(rb.i, v0, 0, b.ni / 3);
       if (podium !== undefined && Math.max(rb.w, rb.d) > 50) {
         this.box(b, rb.x, rb.y, rb.angle, rb.w, rb.d, podium * FLOOR, c, lit, style, false);
@@ -177,6 +187,7 @@ export class BellevueBuildings {
       if (!st.light) continue;
       const a = this.railAngle(st.x, st.y);
       const b = bufs[chunkOf(st.x, st.y)];
+      b.cur = -1;
       b.recs.push(-1, b.nv, 0, b.ni / 3);
       this.box(b, st.x, st.y, a, 70, 9, 3.5, STATION_COL, 0.6, 0, false);
       b.recs[b.recs.length - 2] = b.nv;
@@ -191,6 +202,7 @@ export class BellevueBuildings {
       const col = b.col.slice(0, b.nv * 4);
       mesh.setVerticesData('color', col, true, 4);
       mesh.setVerticesData('info', b.info.slice(0, b.nv * 4), false, 4);
+      mesh.setVerticesData('rid', b.rid.slice(0, b.nv), false, 1);
       mesh.material = this.mat;
       mesh.isPickable = true;
       mesh.metadata = { kind: 'bvBuildings', chunk: this.chunks.length };
@@ -273,6 +285,7 @@ export class BellevueBuildings {
   }
 
   flush(): void {
+    this.hidden.flush();
     for (const ch of this.chunks) {
       if (!ch.dirty) continue;
       ch.dirty = false;
@@ -306,5 +319,6 @@ export class BellevueBuildings {
     for (const c of this.chunks) c.mesh.dispose();
     this.chunks.length = 0;
     this.mat.dispose();
+    this.hidden.dispose();
   }
 }

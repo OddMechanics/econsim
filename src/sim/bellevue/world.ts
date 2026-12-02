@@ -1,3 +1,4 @@
+import { useBellevueNames } from './names';
 // The Bellevue world's ground and streets, from the real map (map.ts).
 // The ground isn't saved with the city: it's rebuilt from the map file on load.
 
@@ -15,6 +16,7 @@ export function applyWorldMode(s: SimState): void {
     MAP.min = MAP_GENERATED.min;
     MAP.max = MAP_GENERATED.max;
   }
+  useBellevueNames(s.world.mode === 'bellevue' ? s : null);
   refreshTerritoryCols();
 }
 

@@ -15,7 +15,7 @@ import {
   type ShadowGenerator,
 } from '@babylonjs/core';
 import type { AdPlacement, World } from '../sim/types';
-import { heightAt } from '../sim/world';
+import { heightAt } from './groundHeight';
 import { Geo, WARM, Xf, clamp01, hsl, hx, mix } from './buildingGeo';
 import { C } from './buildingGeo';
 import { TICKER_BAND, TICKER_LOGO, hashStr, paintAd, paintPlate, paintTicker, rnd, type OwnerInfo } from './adArt';

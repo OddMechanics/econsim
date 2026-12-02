@@ -356,3 +356,14 @@ names; keep the made-up world and add a start screen to pick between them.
   1,969; unemployment 5.6% vs 6.6%; poverty 6.2% vs 7.3%; empty offices 21% vs 24%.
 - Known drift under today's rules: unemployment rises 1.5% → 5.6%, rents +18% and home values −7% over 2 game years
   (from the base sim's job matching and landlords). Compare runs against each other, not against the start.
+
+## 2026-12-01: real business names, founding pace, nicer 3D (in progress)
+
+- User: Bellevue still had made-up companies ("Silverworth Credit Union", "Mosswell Family Practice"); also "almost
+  nobody starts a company and gets super rich in real life"; and Bellevue looks way worse than the made-up world.
+- Names: downloaded 1,767 named shops/restaurants/banks/clinics from Overpass (needs a User-Agent header now, else 406),
+  merged with OSM offices → public/data/bellevue.json "businesses". names.ts nameSource hook; firms.ts passes locations;
+  chains in Bellevue use real brands. Checked: no generated or duplicate names over 10 days.
+- Founding: residents started dozens of businesses in 5 days (the base sim's gap logic suits an empty city). Capped in
+  Bellevue at one per 1.5–4.5 days (firms.ts noteFounding, ai.ts businessOptions).
+- Visuals: sent the Bellevue renderer helper back to add near-camera detail (facades, streets, ads, trees).

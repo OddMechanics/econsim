@@ -1699,6 +1699,12 @@ export class BuildingRenderer {
   forceLod: Lod | null = null;
   /** How many building rebuilds happened so far (debugging / tests). */
   rebuilds = 0;
+  /**
+   * Far boxes (lod 0) for distant buildings, and as the first quick stand-in of a new building. Off when
+   * something else already draws the buildings from afar (the Bellevue view hands this renderer only the
+   * ones near the camera, and keeps drawing its own box until the detailed one is shown).
+   */
+  useFar = true;
 
   private entries = new Map<number, Entry>();
   private pending = new Set<number>();
@@ -1957,6 +1963,12 @@ export class BuildingRenderer {
     return this.entries.has(md.id) || this.unitIds.has(md.id) ? md.id : -1;
   }
 
+  /** Is building `id` drawn in detail (normal or near level) right now? */
+  isShown(id: number): boolean {
+    const e = this.entries.get(id);
+    return !!e && e.lod >= 1;
+  }
+
   /** Number of buildings still waiting to be (re)built. */
   get backlog(): number { return this.pending.size + this.signQueue.length; }
 
@@ -2036,7 +2048,7 @@ export class BuildingRenderer {
     if (this.forceLod !== null) return this.forceLod;
     const d = e.dist, cur = e.lod;
     if (d < (cur === 2 ? LOD.nearOut : LOD.nearIn)) return 2;
-    if (d > (cur === 0 ? LOD.farOut : LOD.farIn)) return 0;
+    if (this.useFar && d > (cur === 0 ? LOD.farOut : LOD.farIn)) return 0;
     return 1;
   }
 
@@ -2064,7 +2076,7 @@ export class BuildingRenderer {
       const e = this.entries.get(id);
       if (!e) { this.pending.delete(id); continue; }
       const cut = this.cutHost === id;
-      const first = e.lod === -1 && e.want !== 0 && !cut;
+      const first = this.useFar && e.lod === -1 && e.want !== 0 && !cut;
       const stale = e.lod !== e.want || e.close !== e.wantClose || !e.sig || !sigMatches(e.sig, e.b, e.look, cut, e.extra);
       if (!first && !stale) { this.pending.delete(id); continue; }
       const lod = first ? 0 : e.want;

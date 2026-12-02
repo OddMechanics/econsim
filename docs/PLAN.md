@@ -66,6 +66,12 @@ So there are now two worlds, picked on a start screen (src/ui/startscreen.ts; `?
 - Rent rules (height limit, middle housing, rent cap) are on the policy screen but don't do anything yet; the minimum wage
   sets the sim's legal minimum.
 - People keep making their own choices as in the made-up city; no new towers are forced (only what OSM shows today).
+- Real names everywhere (src/sim/bellevue/names.ts): every shop, restaurant, bank, clinic and office takes the name of
+  the nearest real business of its kind from OpenStreetMap (1,942 of them, added by scripts/bellevue/add_businesses.py).
+  Landlords, builders, freight, TV, ad and tech companies come from lists of real Puget Sound companies; outside
+  chains are real (Chase, QFC, 7-Eleven, MultiCare Indigo…). Generated names only if every real one is taken.
+- New businesses open at a real city's pace: about one every three game days (real Bellevue: ~190 new employer
+  businesses a year; each business here stands for ~20). Starting a business rarely makes anyone rich (user, 2026-12-01).
 - Regional customers (src/sim/bellevue/regional.ts): shops, restaurants, Overlake, yards and depots get off-map trade
   worth a share of their starting wage bill (stores 0.8, restaurants 0.7, hospital and yards 1.1, depots 1.0). It
   follows Bellevue's job count (restaurants 60%, stores 40%) and falls about 2% per point of extra city sales tax. These

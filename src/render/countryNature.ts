@@ -36,14 +36,14 @@ const NEAR_IN = 400, NEAR_OUT = 480;
 /** Species of the tree templates: conifer, oak, birch. */
 export const SPECIES = 3;
 
-function prepMesh(m: Mesh, mat: StandardMaterial, shadows: ShadowGenerator | null, cast: boolean, receive: boolean): Mesh {
+function prepMesh(m: Mesh, mat: StandardMaterial, shadows: ShadowGenerator | null, cast: boolean, receive: boolean, lo = MAP.min, hi = MAP.max, ylo = -20, yhi = 140): Mesh {
   m.material = mat;
   m.isPickable = false;
   m.receiveShadows = receive;
   m.isVisible = false;
   m.freezeWorldMatrix();
   m.doNotSyncBoundingInfo = true;
-  m.setBoundingInfo(new BoundingInfo(new Vector3(MAP.min, -20, MAP.min), new Vector3(MAP.max, 140, MAP.max)));
+  m.setBoundingInfo(new BoundingInfo(new Vector3(lo, ylo, lo), new Vector3(hi, yhi, hi)));
   if (cast && shadows) shadows.addShadowCaster(m);
   return m;
 }
@@ -101,19 +101,21 @@ export class TreeLod {
   /** Testing: draw every tree in detail (as before the level of detail existed). */
   allNear = false;
 
-  constructor(scene: Scene, private readonly shadows: ShadowGenerator | null, name: string, private readonly nearMax: number) {
+  /** `bounds`: the square (min, max sim coordinates) and heights (min, max) the trees stand in (default: the made-up world's map). */
+  constructor(scene: Scene, private readonly shadows: ShadowGenerator | null, name: string, private readonly nearMax: number, bounds: [number, number, number, number] = [MAP.min, MAP.max, -20, 140]) {
+    const [lo, hi, ylo, yhi] = bounds;
     const mat = (n: string): StandardMaterial => {
       const m = new StandardMaterial(n, scene);
       m.specularColor = new Color3(0.04, 0.04, 0.04);
       this.mats.push(m);
       return m;
     };
-    for (const id of ['conifer', 'oak', 'birch'] as const) this.near.push(prepMesh(makeTemplate(scene, id), mat(`${name}-${id}`), shadows, true, true));
+    for (const id of ['conifer', 'oak', 'birch'] as const) this.near.push(prepMesh(makeTemplate(scene, id), mat(`${name}-${id}`), shadows, true, true, lo, hi, ylo, yhi));
     const farMat = mat(`${name}-far`);
     // (stand-ins don't receive shadows)
     for (const cast of [true, false]) {
       const set = this.far[cast ? 0 : 1];
-      set.push(prepMesh(farTemplate(scene, 'con'), farMat, shadows, cast, false), prepMesh(farTemplate(scene, 'broad'), farMat, shadows, cast, false));
+      set.push(prepMesh(farTemplate(scene, 'con'), farMat, shadows, cast, false, lo, hi, ylo, yhi), prepMesh(farTemplate(scene, 'broad'), farMat, shadows, cast, false, lo, hi, ylo, yhi));
     }
   }
 

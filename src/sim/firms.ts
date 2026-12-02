@@ -45,11 +45,22 @@ export function buildCost(_ctx: Ctx, p: Person, kind: BuildingKind, floors: numb
   return c + workHoursFor(kind, floors) * (p.hourly || 2) * 0.8;
 }
 
+/**
+ * Bellevue: about 190 new employer businesses open in a year in the real city, and each business here
+ * stands for ~20 real ones, so about one every three game days (a year is 30). After one opens, the next
+ * waits. Property developers (flats, towers) aren't counted: they build when the numbers work.
+ */
+function noteFounding(ctx: Ctx, kind: BuildingKind): void {
+  if (!ctx.s.bv || kind === 'apartments' || kind === 'tower' || kind === 'officetower') return;
+  (ctx.s.data ??= {}).bvNextFound = ctx.s.tick + Math.round(1440 * (1.5 + 3 * ctx.rng.next()));
+}
+
 export function foundFirm(ctx: Ctx, founder: Person, kind: BuildingKind, lot: Lot, invest: number, floors = 1): Firm {
   tally(ctx, 'founded', 1);
+  noteFounding(ctx, kind);
   const last = founder.name.split(' ')[1] ?? founder.name;
   const f: Firm = {
-    id: newId(ctx), name: firmName(ctx.rng, kind, last), owner: founder.id, founded: ctx.s.tick, cash: 0, kind,
+    id: newId(ctx), name: firmName(ctx.rng, kind, last, lot.x, lot.y), owner: founder.id, founded: ctx.s.tick, cash: 0, kind,
     sites: [], prices: {}, wages: {}, ledger: { revenue: 0, costs: 0, days: [] }, reputation: 0.5,
     sales: {}, salesAvg: {}, losing: 0, hue: ctx.rng.next(), website: (founder.durables.computers ?? 0) > 0,
     slogan: slogan(ctx.rng), closed: false,
@@ -86,9 +97,10 @@ export function establishFirm(ctx: Ctx, owner: Person, kind: BuildingKind, lot: 
 /** A company that starts out in a leased unit (a shop in a tower, an office floor). */
 export function foundFirmIn(ctx: Ctx, founder: Person, kind: BuildingKind, unit: Building, invest: number): Firm | null {
   tally(ctx, 'founded', 1);
+  noteFounding(ctx, kind);
   const last = founder.name.split(' ')[1] ?? founder.name;
   const f: Firm = {
-    id: newId(ctx), name: firmName(ctx.rng, kind, last), owner: founder.id, founded: ctx.s.tick, cash: 0, kind,
+    id: newId(ctx), name: firmName(ctx.rng, kind, last, unit.x, unit.y), owner: founder.id, founded: ctx.s.tick, cash: 0, kind,
     sites: [], prices: {}, wages: {}, ledger: { revenue: 0, costs: 0, days: [] }, reputation: 0.5,
     sales: {}, salesAvg: {}, losing: 0, hue: ctx.rng.next(), website: (founder.durables.computers ?? 0) > 0 || founder.edu >= 14,
     slogan: slogan(ctx.rng), closed: false,
@@ -138,16 +150,16 @@ function creditTight(ctx: Ctx): boolean {
 }
 
 /** Chains from outside and what they open: a convenience store, a supermarket, fast food, a car dealer. */
-const CHAINS: { brand: string; kind: BuildingKind; per: number; minPop: number; capital?: number }[] = [
-  { brand: 'First National Bank', kind: 'bank', per: 600, minPop: 40, capital: 9000 },
-  { brand: 'QuickStop', kind: 'store', per: 110, minPop: 30 },
-  { brand: 'FreshMart', kind: 'store', per: 220, minPop: 150 },
-  { brand: 'Burger Barn', kind: 'restaurant', per: 140, minPop: 60 },
-  { brand: 'Pizza Palace', kind: 'restaurant', per: 260, minPop: 180 },
-  { brand: 'AutoNation', kind: 'dealer', per: 500, minPop: 150 },
-  { brand: 'Metro Outdoor', kind: 'adco', per: 700, minPop: 120 },
-  { brand: 'CityCare', kind: 'clinic', per: 900, minPop: 120, capital: 3500 },
-  { brand: 'Mercy Health', kind: 'hospital', per: 6000, minPop: 900, capital: 15000 },
+const CHAINS: { brand: string; /** the real chain in the Bellevue world */ bv: string; kind: BuildingKind; per: number; minPop: number; capital?: number }[] = [
+  { brand: 'First National Bank', bv: 'Chase', kind: 'bank', per: 600, minPop: 40, capital: 9000 },
+  { brand: 'QuickStop', bv: '7-Eleven', kind: 'store', per: 110, minPop: 30 },
+  { brand: 'FreshMart', bv: 'QFC', kind: 'store', per: 220, minPop: 150 },
+  { brand: 'Burger Barn', bv: 'Jack in the Box', kind: 'restaurant', per: 140, minPop: 60 },
+  { brand: 'Pizza Palace', bv: 'MOD Pizza', kind: 'restaurant', per: 260, minPop: 180 },
+  { brand: 'AutoNation', bv: 'AutoNation', kind: 'dealer', per: 500, minPop: 150 },
+  { brand: 'Metro Outdoor', bv: 'Lamar Advertising', kind: 'adco', per: 700, minPop: 120 },
+  { brand: 'CityCare', bv: 'MultiCare Indigo Urgent Care', kind: 'clinic', per: 900, minPop: 120, capital: 3500 },
+  { brand: 'Mercy Health', bv: 'Kaiser Permanente', kind: 'hospital', per: 6000, minPop: 900, capital: 15000 },
 ];
 
 /**
@@ -158,7 +170,8 @@ const CHAINS: { brand: string; kind: BuildingKind; per: number; minPop: number; 
  */
 export function chainsDaily(ctx: Ctx): void {
   const pop = cityPop(ctx);
-  for (const c of CHAINS) {
+  for (const c0 of CHAINS) {
+    const c = ctx.s.bv ? { ...c0, brand: c0.bv } : c0;
     if (pop < c.minPop || !ctx.rng.chance(0.25)) continue;
     const have = ctx.s.buildings.filter((b) => b.kind === c.kind && !b.ruined).length;
     // a bank comes when the city's banks are lent out (it's credit that's scarce, not branches)
@@ -541,7 +554,7 @@ export function procureMaterials(ctx: Ctx, f: Firm, b: Building, owner: Person):
 export function adoptSite(ctx: Ctx, p: Person, b: Building): Firm {
   const last = p.name.split(' ')[1] ?? p.name;
   const f: Firm = {
-    id: newId(ctx), name: firmName(ctx.rng, b.kind, last), owner: p.id, founded: ctx.s.tick, cash: 0, kind: b.kind,
+    id: newId(ctx), name: firmName(ctx.rng, b.kind, last, b.x, b.y), owner: p.id, founded: ctx.s.tick, cash: 0, kind: b.kind,
     sites: [], prices: {}, wages: {}, ledger: { revenue: 0, costs: 0, days: [] }, reputation: 0.5,
     sales: {}, salesAvg: {}, losing: 0, hue: ctx.rng.next(), website: (p.durables.computers ?? 0) > 0, slogan: slogan(ctx.rng), closed: false,
   };

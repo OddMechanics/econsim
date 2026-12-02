@@ -34,6 +34,7 @@ import { GOODS, OFFMAP, type Anchor, type Building, type BuildingKind, type Firm
 import { bellevueMap, inCityLimits, landUseAt, type BellevueMap, type RealBuilding } from './map';
 import { applyWorldMode, buildBellevueWorld, layRealRoads } from './world';
 import { type BellevuePolicy } from './policy';
+import { markNameUsed, REAL_LANDLORDS } from './names';
 
 /** The Bellevue world's fixed numbers. */
 export const BV = {
@@ -179,6 +180,8 @@ function foundCity(ctx: Ctx, m: BellevueMap, p: BellevuePolicy) {
     minWage: shiftPay(p.minWage * 2000), maxFloors: 0, immigration: 'open' as const, healthcare: 'private' as const,
   };
   const g = foundPolity(ctx, { name: 'City of Bellevue', short: 'Bellevue', cx: DOWNTOWN.x, cy: DOWNTOWN.y, radius: 0, charter, policy, hue: 0.58 });
+  const cityFirm = ctx.fById.get(g.firm);
+  if (cityFirm) cityFirm.name = 'City of Bellevue';
   const cells = new Set<number>();
   for (let j = 0; j < m.n; j += 2) for (let i = 0; i < m.n; i += 2) {
     const x = (i + 1) * m.tile, y = (j + 1) * m.tile;
@@ -278,7 +281,8 @@ class Builder {
     const res = inCity.filter((b) => b.type === 'flats' || b.type === 'house');
     const realPeople = res.reduce((n, b) => n + peopleIn(b), 0);
     const fit = BV.residents / 0.95 / realPeople;
-    const apts = this.owner('Eastside Residential', 'apartments');
+    // landlords: real property companies, spread over the city's buildings
+    const aptOwner = (rb: RealBuilding) => this.owner(REAL_LANDLORDS.apartments[rb.i % REAL_LANDLORDS.apartments.length], 'apartments');
     for (const rb of res) {
       const agents = (peopleIn(rb) * fit) / BV.scale;
       let units = Math.floor(agents) + (ctx.rng.chance(agents % 1) ? 1 : 0);
@@ -286,7 +290,7 @@ class Builder {
       const floors = rb.levels || (rb.type === 'house' ? 2 : 4);
       let kind: BuildingKind = rb.type === 'house' ? 'house' : floors >= 12 ? 'tower' : 'apartments';
       if (kind === 'house') units = 1; // a house is lived in by its owner
-      const b = this.place(rb, kind, zoneOf(rb), kind === 'house' ? -1 : apts.id, floors);
+      const b = this.place(rb, kind, zoneOf(rb), kind === 'house' ? -1 : aptOwner(rb).id, floors);
       if (!b) continue;
       b.units = Array.from({ length: units }, () => ({ tenant: -1, rent: 0, since: 0, arrears: 0 }));
       // rents: $2,400 a month for a typical flat, more in a downtown tower
@@ -302,13 +306,13 @@ class Builder {
     const capReal = officeReal.reduce((n, b) => n + officeJobs(b), 0);
     // room for today's jobs, with today's empty space (about 20% downtown)
     const officeFit = (1.3 * (anchorJobs + BV.jobs.office) / 0.8) / capReal;
-    const landlord = this.owner('Bellevue Office Partners', 'officetower');
+    const officeOwner = (rb: RealBuilding) => this.owner(REAL_LANDLORDS.offices[rb.i % REAL_LANDLORDS.offices.length], 'officetower');
     for (const rb of officeReal) {
       const agents = (officeJobs(rb) * officeFit) / BV.scale;
       const suites = Math.floor(agents / 7) + (ctx.rng.chance((agents / 7) % 1) ? 1 : 0);
       if (suites <= 0) continue;
       const floors = rb.levels || 3;
-      const b = this.place(rb, 'officetower', zoneOf(rb), landlord.id, Math.max(2, floors));
+      const b = this.place(rb, 'officetower', zoneOf(rb), officeOwner(rb).id, Math.max(2, floors));
       if (!b) continue;
       hostUnits(ctx, b, rb.area > 1500 && zoneOf(rb) === 'core' ? 1 : 0, suites);
       this.offices.push({ b, real: rb });
@@ -321,13 +325,13 @@ class Builder {
       if (rb.area >= 9000) {
         // a shopping centre: units for stores and restaurants
         const units = Math.min(14, Math.max(3, Math.round(rb.area / 6000)));
-        const owner = /bellevue square|lincoln/i.test(rb.name) ? kemper : landlord;
+        const owner = /bellevue square|lincoln/i.test(rb.name) ? kemper : officeOwner(rb);
         const b = this.place(rb, 'officetower', zoneOf(rb), owner.id, Math.max(1, rb.levels || 2));
         if (!b) continue;
         b.floors = Math.max(1, rb.levels || 2);
         for (const u of hostUnits(ctx, b, units, 0)) this.shops.push({ b: u, real: rb });
       } else if (this.shops.length < 140 && ctx.rng.chance(rb.area > 2000 ? 0.6 : 0.12)) {
-        const b = this.place(rb, 'officetower', zoneOf(rb), landlord.id, 1);
+        const b = this.place(rb, 'officetower', zoneOf(rb), officeOwner(rb).id, 1);
         if (!b) continue;
         for (const u of hostUnits(ctx, b, 1, 0)) this.shops.push({ b: u, real: rb });
       }
@@ -394,6 +398,7 @@ export function newFirm(ctx: Ctx, name: string, kind: BuildingKind, owner: numbe
   };
   ctx.s.firms.push(f);
   ctx.fById.set(f.id, f);
+  markNameUsed(name);
   return f;
 }
 
@@ -463,7 +468,7 @@ function populate(ctx: Ctx, build: Builder, policy: BellevuePolicy): void {
     if (made >= officeAgents) break;
     const tech = r.chance(0.45);
     const kind: BuildingKind = tech ? 'netco' : 'office';
-    const f = newFirm(ctx, firmName(r, kind, ''), kind, OUTSIDE.id, 400 + r.range(0, 800), { branch: 'local' });
+    const f = newFirm(ctx, firmName(r, kind, '', u.x, u.y), kind, OUTSIDE.id, 400 + r.range(0, 800), { branch: 'local' });
     f.name = f.name.trim();
     occupy(ctx, f, u, kind, rentOffice(u));
     const n = 5 + Math.floor(r.next() * 3);
@@ -478,12 +483,11 @@ function populate(ctx: Ctx, build: Builder, policy: BellevuePolicy): void {
   const shopAgents = BV.jobs.retail / BV.scale, foodAgents = BV.jobs.food / BV.scale;
   let shopJobs = 0, foodJobs = 0;
   const units = build.shops.map((x) => x.b).sort(() => r.next() - 0.5);
-  const chains = ['QuickStop', 'FreshMart', 'Burger Barn', 'Pizza Palace'];
   for (const u of units) {
     const meal = foodJobs / foodAgents < shopJobs / shopAgents;
     if (shopJobs >= shopAgents && foodJobs >= foodAgents) break;
     const kind: BuildingKind = meal ? 'restaurant' : 'store';
-    const f = newFirm(ctx, r.chance(0.3) ? r.pick(meal ? chains.slice(2) : chains.slice(0, 2)) : firmName(r, kind, ''), kind, OUTSIDE.id, 300, { branch: 'local' });
+    const f = newFirm(ctx, firmName(r, kind, '', u.x, u.y), kind, OUTSIDE.id, 300, { branch: 'local' });
     f.name = f.name.trim();
     occupy(ctx, f, u, kind, ((meal ? 7000 : 9000) / 30) / BV.dollars);
     // opening stock, and prices like the region's
@@ -513,7 +517,7 @@ function populate(ctx: Ctx, build: Builder, policy: BellevuePolicy): void {
   }
   for (const y of build.yards) {
     const kind = y.kind;
-    const f = newFirm(ctx, kind === 'yard' ? `${r.pick(['Eastside', 'Lakeside', 'Overlake', 'Cascade'])} Construction` : `${r.pick(['Puget', 'Eastside', 'Evergreen'])} Freight`, kind, OUTSIDE.id, 2000, { branch: 'local' });
+    const f = newFirm(ctx, firmName(r, kind, '', y.x, y.y), kind, OUTSIDE.id, 2000, { branch: 'local' });
     y.firm = f.id; y.owner = f.id; f.sites.push(y.id);
     initPrices(f, s.people[0] ?? ({ prices: Object.fromEntries(GOODS.map((g) => [g, { p: OUTSIDE.prices[g] ?? 1 }])), bidSeen: {} } as unknown as Person));
     const n = kind === 'yard' ? 9 : 4;

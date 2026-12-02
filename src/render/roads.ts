@@ -30,7 +30,7 @@ import type { Camera, Nullable, Observer } from '@babylonjs/core';
 import { hash2 } from '../sim/rng';
 import { roughRoad, shoulderOf, streetFurniture, streetLamps, type FurnitureKind, type FurnitureSpot, type LampSpot } from '../sim/street';
 import type { Lot, RoadEdge, RoadNode, Roads, World } from '../sim/types';
-import { heightAt } from '../sim/world';
+import { heightAt } from './groundHeight';
 
 const LIFT = 0.1; // asphalt above the terrain
 const MARK = 0.135; // markings above the terrain

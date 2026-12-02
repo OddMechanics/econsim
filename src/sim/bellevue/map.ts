@@ -47,6 +47,8 @@ export interface BellevueMap {
   stations: { name: string; x: number; y: number; light: boolean }[];
   pois: { name: string; kind: string; x: number; y: number; operator: string }[];
   lakes: { name: string; x: number; y: number }[];
+  /** Real businesses from OpenStreetMap: [name, category, x, y] (restaurant, store, dealer, bank, clinic, office, tech). */
+  businesses: [string, string, number, number][];
 }
 
 let current: BellevueMap | null = null;
@@ -78,7 +80,7 @@ export function setBellevueMap(raw: Record<string, unknown>): BellevueMap {
     attribution: string; origin: BellevueMap['origin']; size: number; tile: number; n: number;
     height: string; water: string; landuse: string; city: string; boundary: number[][][]; waterPolys: number[][][];
     roads: { nodes: number[]; edges: number[] }; names: string[];
-    buildings: { rows: number[] }; rail: number[][]; stations: BellevueMap['stations']; pois: BellevueMap['pois']; lakes: BellevueMap['lakes'];
+    buildings: { rows: number[] }; rail: number[][]; stations: BellevueMap['stations']; pois: BellevueMap['pois']; lakes: BellevueMap['lakes']; businesses?: BellevueMap['businesses'];
   };
   const hb = bytes(r.height);
   const roads: RealRoad[] = [];
@@ -97,7 +99,7 @@ export function setBellevueMap(raw: Record<string, unknown>): BellevueMap {
     water: bytes(r.water), landuse: bytes(r.landuse), city: bytes(r.city),
     boundary: r.boundary, waterPolys: r.waterPolys,
     nodes: Float32Array.from(r.roads.nodes), roads, buildings,
-    rail: r.rail, stations: r.stations, pois: r.pois, lakes: r.lakes,
+    rail: r.rail, stations: r.stations, pois: r.pois, lakes: r.lakes, businesses: r.businesses ?? [],
   };
   return current;
 }

@@ -104,7 +104,7 @@ function fillShopfront(ctx: Ctx, site: number, spot: Spot, jobs: number): void {
   const meal = spot.kind === 'restaurant';
   const kind: BuildingKind = meal ? 'restaurant' : 'store';
   const rent = u.lease?.rent && u.lease.tenant < 0 ? u.lease.rent : spot.rent;
-  const f: Firm = newFirm(ctx, firmName(ctx.rng, kind, '').trim(), kind, OUTSIDE.id, 0, { branch: 'local' });
+  const f: Firm = newFirm(ctx, firmName(ctx.rng, kind, '', u.x, u.y).trim(), kind, OUTSIDE.id, 0, { branch: 'local' });
   f.founded = ctx.s.tick;
   addCash(ctx, f.id, rent * 20 + spot.pay * 10); // the new owner's start-up money
   u.kind = kind;

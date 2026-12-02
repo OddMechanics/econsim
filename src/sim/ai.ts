@@ -892,7 +892,10 @@ function businessOptions(v: View): Option[] {
   if (p.money + credit * 0.8 < 250 && (p.money < 40 || !siteOf(ctx, 'crowd'))) return out;
   const builders = hasBuilders(ctx);
   const climate = bizClimate(ctx);
+  // Bellevue is a finished city: new businesses open at a real city's pace (see firms.ts noteFounding), not wherever a gap shows
+  const bvWait = !!ctx.s.bv && (ctx.s.data?.bvNextFound ?? 0) > ctx.s.tick;
   for (const kind of BUSINESS_KINDS) {
+    if (bvWait) break;
     const def = BUILDINGS[kind];
     if (cooling(v, 'found:' + kind)) continue;
     // a consulting (law, accounting, design…) firm: for professionals

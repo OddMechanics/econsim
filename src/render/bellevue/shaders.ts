@@ -5,7 +5,7 @@
 // hemisphere) and fog like the scene (EXP2), from uniforms the view sets each
 // frame (see BellevueView.update).
 
-import { Color3, Effect, Scene, ShaderMaterial, Vector3 } from '@babylonjs/core';
+import { Color3, Constants, Effect, RawTexture, Scene, ShaderMaterial, Texture, Vector2, Vector3 } from '@babylonjs/core';
 
 const COMMON = /* glsl */ `
 uniform vec3 uCam;
@@ -28,8 +28,16 @@ precision highp float;
 attribute vec3 position;
 attribute vec4 color;
 attribute vec4 info;
+attribute float rid;
 uniform mat4 viewProjection;
 uniform vec3 uCam;
+uniform sampler2D uHide;
+uniform vec2 uHideSize;
+bool hidden(float id) {
+  if (id < 0.0) return false;
+  vec2 uv = vec2((mod(id, uHideSize.x) + 0.5) / uHideSize.x, (floor(id / uHideSize.x) + 0.5) / uHideSize.y);
+  return texture2D(uHide, uv).r > 0.5;
+}
 varying vec3 vPos;
 varying vec3 vRel;
 varying vec4 vCol;
@@ -39,7 +47,8 @@ void main() {
   vRel = position - uCam; // small near the camera: precise screen-space derivatives
   vCol = color;
   vInfo = info;
-  gl_Position = viewProjection * vec4(position, 1.0);
+  // drawn in detail by the classic renderer right now: collapsed (no triangles)
+  gl_Position = hidden(rid) ? vec4(2.0, 2.0, 2.0, 1.0) : viewProjection * vec4(position, 1.0);
 }
 `;
 
@@ -108,9 +117,18 @@ precision highp float;
 attribute vec3 position;
 attribute vec4 color;
 attribute vec3 side;
+attribute float rid;
 uniform mat4 viewProjection;
 uniform vec3 uCam;
 uniform float uPix;
+uniform sampler2D uHide;
+uniform vec2 uHideSize;
+bool hidden(float id) {
+  if (id < 0.0) return false;
+  vec2 uv = vec2((mod(id, uHideSize.x) + 0.5) / uHideSize.x, (floor(id / uHideSize.x) + 0.5) / uHideSize.y);
+  return texture2D(uHide, uv).r > 0.5;
+}
+
 varying vec3 vPos;
 varying vec4 vCol;
 void main() {
@@ -121,7 +139,7 @@ void main() {
   }
   vPos = p;
   vCol = color;
-  gl_Position = viewProjection * vec4(p, 1.0);
+  gl_Position = hidden(rid) ? vec4(2.0, 2.0, 2.0, 1.0) : viewProjection * vec4(p, 1.0);
 }
 `;
 
@@ -142,8 +160,9 @@ const LIGHT_UNIFORMS = ['uCam', 'uSunDir', 'uSunCol', 'uSky', 'uGround', 'uHemiD
 
 export function buildingMaterial(scene: Scene): ShaderMaterial {
   const m = new ShaderMaterial('bvBuildingMat', scene, { vertex: 'bvBuilding', fragment: 'bvBuilding' }, {
-    attributes: ['position', 'color', 'info'],
-    uniforms: ['viewProjection', 'uResLit', 'uOffLit', ...LIGHT_UNIFORMS],
+    attributes: ['position', 'color', 'info', 'rid'],
+    uniforms: ['viewProjection', 'uResLit', 'uOffLit', 'uHideSize', ...LIGHT_UNIFORMS],
+    samplers: ['uHide'],
   });
   m.backFaceCulling = false; // normals come from the screen-space derivatives, facing the camera
   m.setFloat('uResLit', 1);
@@ -153,8 +172,9 @@ export function buildingMaterial(scene: Scene): ShaderMaterial {
 
 export function roadMaterial(scene: Scene, name: string, zOffset: number, zOffsetUnits: number): ShaderMaterial {
   const m = new ShaderMaterial(name, scene, { vertex: 'bvRoad', fragment: 'bvRoad' }, {
-    attributes: ['position', 'color', 'side'],
-    uniforms: ['viewProjection', 'uPix', ...LIGHT_UNIFORMS],
+    attributes: ['position', 'color', 'side', 'rid'],
+    uniforms: ['viewProjection', 'uPix', 'uHideSize', ...LIGHT_UNIFORMS],
+    samplers: ['uHide'],
   });
   m.backFaceCulling = false;
   // drawn just in front of the ground (and of lower road classes) at any distance: no flicker
@@ -186,4 +206,50 @@ export function setLight(m: ShaderMaterial, l: SceneLight): void {
   m.setColor3('uFogColor', l.fogColor);
   m.setFloat('uFogDensity', l.fogDensity);
   m.setFloat('uNight', l.night);
+}
+
+/**
+ * Per-item "hidden" flags for the merged meshes (by the vertex attribute
+ * `rid`: a real building's index, a road edge or joint): the items the
+ * classic renderers draw in detail near the camera right now. A one-byte
+ * texture the vertex shaders read; hidden items collapse to nothing.
+ */
+export class HideMask {
+  private readonly W = 1024;
+  private readonly H: number;
+  private readonly data: Uint8Array;
+  private readonly tex: RawTexture;
+  private dirty = false;
+
+  constructor(scene: Scene, n: number) {
+    this.H = Math.max(1, Math.ceil(n / this.W));
+    this.data = new Uint8Array(this.W * this.H);
+    this.tex = new RawTexture(this.data, this.W, this.H, Constants.TEXTUREFORMAT_R, scene, false, false, Texture.NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_UNSIGNED_BYTE);
+    this.tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+    this.tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+  }
+
+  set(i: number, hide: boolean): void {
+    if (i < 0 || i >= this.data.length) return;
+    const v = hide ? 255 : 0;
+    if (this.data[i] === v) return;
+    this.data[i] = v;
+    this.dirty = true;
+  }
+
+  get(i: number): boolean { return i >= 0 && i < this.data.length && this.data[i] > 0; }
+
+  /** Upload the changes (once a frame, before drawing). */
+  flush(): void {
+    if (!this.dirty) return;
+    this.dirty = false;
+    this.tex.update(this.data);
+  }
+
+  bind(m: ShaderMaterial): void {
+    m.setTexture('uHide', this.tex);
+    m.setVector2('uHideSize', new Vector2(this.W, this.H));
+  }
+
+  dispose(): void { this.tex.dispose(); }
 }

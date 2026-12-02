@@ -64,7 +64,12 @@ const SLOGANS = [
   'Made with care', 'We deliver', 'Simply good', 'Here for the long run',
 ];
 
-export function firmName(rng: Rng, kind: BuildingKind, founderLast: string): string {
+/** Where business names come from when a world supplies its own (Bellevue: real businesses). */
+export const nameSource: { pick?: (rng: Rng, kind: BuildingKind, x?: number, y?: number) => string | undefined } = {};
+
+export function firmName(rng: Rng, kind: BuildingKind, founderLast: string, x?: number, y?: number): string {
+  const real = nameSource.pick?.(rng, kind, x, y);
+  if (real) return real;
   const noun = rng.pick(NOUN[kind] ?? ['Company']);
   return rng.chance(0.45) ? `${founderLast} ${noun}` : `${rng.pick(PREFIX)} ${noun}`;
 }
