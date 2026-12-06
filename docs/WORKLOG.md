@@ -373,3 +373,9 @@ names; keep the made-up world and add a start screen to pick between them.
   stay boxes. Files: src/render/bellevue/detail.ts, groundHeight.ts and hooks in buildings/roads/ads renderers.
 - Ads: Bellevue starts with Lamar, Outfront and Clear Channel and ~120 ad spaces (screens, billboards, wall ads,
   sidewalk panels and columns), ~75% rented by local businesses (advertising.ts seedStreetAds). Ad prices show in dollars.
+
+## 2026-12-06: TV program guide merged (pull request #1 by gyatt-stack)
+- Merged their change: the 📺 TV window gains a "Program guide" that plays real videos (NOAA Ocean Today clips, Blender's CC BY films Llamigos and Big Buck Bunny, streamed from NOAA and Wikimedia), and in a cutaway a TV set stands only in homes whose resident owns one.
+- At the user's request we dropped the PR's TV timeline (no TV in year 1, then black-and-white, color, cable): the city is present-day, so TV and the full schedule exist from day one (`TV_SCHEDULE` in sim/television.ts).
+- Kept from the PR: a ruined studio can't broadcast, and a closed station no longer counts as "something on tonight".
+- `npm run test:tv` (scripts/tv-check.ts) checks that a day-one station airs every scheduled show.

@@ -16,7 +16,7 @@
 // influencers); the sites earn from ads, commissions and fees.
 
 import { MINUTES_PER_DAY } from './config';
-import { tvAvailable, tvEra, tvSchedules } from './television';
+import { TV_SCHEDULE } from './television';
 import { cityPop, controllerOf, dayOf, hourOf, log, nameOf, newId, type Ctx } from './ctx';
 import { BUILDINGS, GOOD, ROLE } from './goods';
 import { compass, distance, expose } from './ideology';
@@ -47,7 +47,7 @@ function openChannel(ctx: Ctx, f: Firm): void {
 onFinished.push((ctx, b) => {
   const f = ctx.fById.get(b.firm);
   if (!f) return;
-  if (b.kind === 'studio' && !f.channel && tvAvailable(ctx.s.tick)) openChannel(ctx, f);
+  if (b.kind === 'studio' && !f.channel) openChannel(ctx, f);
   if (b.kind === 'netco' && !f.site) launchSite(ctx, f, controllerOf(ctx, f));
 });
 
@@ -117,21 +117,13 @@ function launchSite(ctx: Ctx, f: Firm, owner: Person | undefined): void {
   log(ctx, 'media', `${f.name} launched ${name} (${f.site.domain}), ${what[kind] ?? `a ${kind} site`}.`, { firm: f.id });
 }
 
-/** Hourly: each channel airs its era's shows if a presenter is in the studio. */
+/** Hourly: each channel airs its show if a presenter is in the studio. */
 export function tvHourly(ctx: Ctx): void {
-  const era = tvEra(ctx.s.tick);
   const h = hourOf(ctx.s.tick);
   for (const f of ctx.s.firms) {
-    if (f.closed || (!f.channel && f.kind !== 'studio')) continue;
-    if (era === 'none') {
-      if (f.channel) f.channel.onAir = -1;
-      continue;
-    }
+    if (!f.channel || f.closed) continue;
     const studio = ctx.bById.get(f.sites.find((id) => ctx.bById.get(id)?.kind === 'studio') ?? -1);
-    // A studio completed before the unlock (including in an older save) can now open.
-    if (!f.channel && studio?.built && !studio.ruined) openChannel(ctx, f);
-    if (!f.channel) continue;
-    let slot = tvSchedules[era][h];
+    let slot = TV_SCHEDULE[h];
     const debate = ctx.s.events.find((e) => e.kind === 'debate' && e.channel === f.id && e.start <= ctx.s.tick && e.end > ctx.s.tick);
     if (debate) slot = { show: 'Election Debate', kind: 'debate' };
     if (!slot) { f.channel.onAir = -1; continue; }
@@ -223,7 +215,6 @@ function frame(text: string, econ: number, censored: boolean): string {
 
 /** What someone watching TV right now sees and how it affects them. */
 export function watchMinute(ctx: Ctx, p: Person, dt = 1): string | null {
-  if (!tvAvailable(ctx.s.tick)) return null;
   let ch = ctx.fById.get(p.pol.tv);
   if (!ch?.channel || ch.closed || ch.channel.onAir < 0) {
     // pick a channel: one that's on, closer to their views, or the one with the bigger audience
@@ -260,7 +251,7 @@ function scoreChannel(p: Person, f: Firm): number {
 export function mediaDaily(ctx: Ctx): void {
   const d = dayOf(ctx.s.tick);
   for (const f of ctx.s.firms) {
-    if (f.channel && tvAvailable(ctx.s.tick)) {
+    if (f.channel) {
       const viewers = ctx.s.broadcasts.filter((b) => b.channel === f.id && dayOf(b.t) === d - 1).reduce((s, b) => s + b.viewers, 0);
       f.channel.viewers = Math.round(0.6 * f.channel.viewers + 0.4 * viewers);
       f.channel.adPrice = Math.max(2, 2 + f.channel.viewers * 0.12);
@@ -503,8 +494,7 @@ export function firmPost(ctx: Ctx, f: Firm): void {
   if (def.service === 'cars' && f.prices.cars) options.push(`New cars in stock at ${f.name}! From ${f.prices.cars.toFixed(0)}.`);
   if (def.service === 'freight') options.push(`${f.name} delivers anywhere in the city. ${f.slogan}.`);
   if (def.service === 'build') options.push(`Need a building? ${f.name} builds it. ${f.slogan}.`);
-  const eveningShow = f.channel && tvSchedules[tvEra(ctx.s.tick)][20];
-  if (f.channel && eveningShow) options.push(`Tonight on ${f.channel.name}: ${eveningShow.show} at 8.`);
+  if (f.channel) options.push(`Tonight on ${f.channel.name}: ${TV_SCHEDULE[20]!.show} at 8.`);
   if (f.site) options.push(`${f.site.name}: ${f.site.tagline}. ${f.site.users} people already joined.`);
   const g = ctx.govOfFirm.get(f.id);
   if (g) options.push(g.nextElection > 0 ? `${g.name}: the next election is on day ${Math.floor(g.nextElection / MINUTES_PER_DAY) + 1}. Make sure you vote!` : `${g.name}: the council meets on day ${Math.floor(g.nextSession / MINUTES_PER_DAY) + 1}.`);

@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "headless": "tsx scripts/headless.ts",
-    "test:tv": "tsx scripts/tv-progress.ts"
+    "test:tv": "tsx scripts/tv-check.ts"
   },
   "dependencies": {
     "@babylonjs/core": "9.32.0",

@@ -469,7 +469,7 @@ function sofa(h: Host, station: Station, i: number): void {
     g.box(0, 0.2, 1.799, 1.3, 0.02, 0.01, shade(C.woodDark, 0.7), 0, false);
     t.push(0, 0.5, 2.02, PI);
     P.add('tv', t, 0, 0, 0);
-    const picture = h.look.monochromeTV ? hx('#bcbcbc') : pick(PC.screens, r(22));
+    const picture = pick(PC.screens, r(22));
     P.add('screen', t, 0, 0.1, -0.051, 0, 1.06, 0.6, 1, picture);
     t.pop();
     if (r(23) < 0.5) P.add('box', t, 0.55, 0.5, 2.0, 0, 0.2, 0.06, 0.18, hx('#2a2c30'));

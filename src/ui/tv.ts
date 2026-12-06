@@ -10,8 +10,8 @@
 
 import { formatTime, hourOf, nameOf } from '../sim/ctx';
 import { compass, compassLabel } from '../sim/ideology';
-import { hasTvReception, simulationYear, tvEra, tvSchedules, type TvEra } from '../sim/television';
-import { programsForYear } from './tvPrograms';
+import { TV_SCHEDULE } from '../sim/television';
+import { PROGRAMS } from './tvPrograms';
 import type { Simulation } from '../sim/sim';
 import type { Broadcast, Firm, Person } from '../sim/types';
 import { SKIN } from '../render/palette';
@@ -22,10 +22,6 @@ const hsl = (h: number, s = 55, l = 45) => `hsl(${Math.round(h * 360)} ${s}% ${l
 
 /** How long each picture stays on the screen (real time). */
 const FRAME_MS = 4500;
-
-const eraNames: Record<TvEra, string> = {
-  none: '', monochrome: 'Black-and-white TV', color: 'Color TV', cable: 'Cable TV',
-};
 
 /** What's on the screen at one moment. */
 type Frame =
@@ -97,14 +93,13 @@ export class TV {
   }
 
   toggle(): void {
-    if (!hasTvReception(this.sim.state)) { this.hide(); return; }
     if (this.el.style.display === 'none') { this.el.style.display = 'flex'; this.render(); } else this.hide();
   }
 
   /** Sit down next to someone and watch what they're watching. */
   watchWith(personId: number): void {
     const p = this.sim.ctx.byId.get(personId);
-    if (!p || !hasTvReception(this.sim.state)) return;
+    if (!p) return;
     this.regional = false;
     this.watcher = personId;
     if (p.pol.tv >= 0) this.channel = p.pol.tv;
@@ -129,10 +124,6 @@ export class TV {
 
   private render(): void {
     const ctx = this.sim.ctx;
-    const era = tvEra(this.sim.tick);
-    if (!hasTvReception(this.sim.state)) { this.hide(); return; }
-    this.el.dataset.era = era;
-    this.el.querySelector('.nw-addr')!.textContent = `📺 ${eraNames[era]}`;
     const watcher = this.watcher >= 0 ? ctx.byId.get(this.watcher) : undefined;
     if (this.watcher >= 0 && !watcher) this.watcher = -1;
     // they flicked to another channel: so do we
@@ -159,21 +150,21 @@ export class TV {
       const i = Math.floor((performance.now() - this.since) / FRAME_MS) % frames.length;
       frame = frames[i];
       this.setScreen(`${f.id}:${now.id}:${i}`, () => this.onScreen(f, now, frame!));
-    } else this.setScreen(`off:${f.id}:${era}:${hourOf(this.sim.tick)}`, () => this.offAir(f));
+    } else this.setScreen(`off:${f.id}:${hourOf(this.sim.tick)}`, () => this.offAir(f));
     const recent = this.sim.state.broadcasts.filter((b) => b.channel === f.id && b.id !== ch.onAir).slice(-8).reverse();
     const owner = ctx.byId.get(f.owner);
     morphHTML(this.info, `${watcher ? this.watchingWith(watcher, f, now, frame) : ''}
       <div class="nw-site" style="--brand:${hsl(f.hue)}"><div class="nw-hero"><h2>${esc(ch.name)}</h2>
       <div>${now ? `ON AIR: ${esc(now.show)}` : 'off the air right now'}</div>
       <div class="nw-sub" style="color:#fffc">owned by ${esc(nameOf(ctx, f.owner))} · editorial line ${compassLabel(ch.slant, ch.slantAuth)} · ${ch.viewers} viewers yesterday · ads ${ch.adPrice.toFixed(0)}/day</div></div>
-      ${now ? this.broadcast(now, true) : `<p class="nw-sub">Scheduled starts: ${Object.keys(tvSchedules[era]).map((h) => `${h.padStart(2, '0')}:00`).join(', ')}. A presenter must be in the studio.</p>`}
+      ${now ? this.broadcast(now, true) : `<p class="nw-sub">Scheduled starts: ${Object.keys(TV_SCHEDULE).map((h) => `${h.padStart(2, '0')}:00`).join(', ')}. A presenter must be in the studio.</p>`}
       ${recent.length ? `<h3>Earlier</h3>${recent.map((b) => this.broadcast(b, false)).join('')}` : ''}
       ${owner ? `<p><button class="nw-link" data-select="firm:${f.id}">show the station in the city</button></p>` : ''}</div>`);
     this.body.scrollTop = scroll;
   }
 
   private renderPrograms(): void {
-    const programs = programsForYear(simulationYear(this.sim.tick));
+    const programs = PROGRAMS;
     const program = programs.find((item) => item.id === this.programId) ?? programs[0];
     if (!program) return;
     this.programId = program.id;
@@ -243,7 +234,7 @@ export class TV {
   /** Color bars and when the next show is. */
   private offAir(f: Firm | undefined): string {
     const h = hourOf(this.sim.tick);
-    const schedule = tvSchedules[tvEra(this.sim.tick)];
+    const schedule = TV_SCHEDULE;
     const hours = Object.keys(schedule).map(Number).sort((a, b) => a - b);
     const next = hours.find((x) => x > h) ?? hours[0];
     const bars = ['#c0c0c0', '#c0c000', '#00c0c0', '#00c000', '#c000c0', '#c00000', '#0000c0'].map((c) => `<i style="background:${c}"></i>`).join('');
