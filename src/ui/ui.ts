@@ -5,6 +5,9 @@
 // from the simulation state.
 
 import { BellevueReport } from './bvreport';
+import { showPolicyScreen } from './startscreen';
+import { applyPolicy } from '../sim/bellevue/system';
+import { classify } from '../sim/bellevue/policy';
 import { bvDate } from '../sim/bellevue/daily';
 import type { Ctx } from '../sim/ctx';
 import { cityPop, dayOf, dayStart, formatTime, minuteOfDay, nameOf } from '../sim/ctx';
@@ -154,6 +157,7 @@ export class UI {
       <button class="btn" data-act="net" title="Browse the Net: websites and apps run by the city's internet companies">🌐 Net</button>
       <button class="btn" data-act="tv" title="Watch shows and local stations">📺 TV</button>
       <button class="btn" data-act="stats" title="Statistics: the economy, markets, people, housing, companies, government">📊 Stats</button>
+      <button class="btn bv-only" data-act="bvrules" title="Change Bellevue's rules: taxes, wages, housing, who owns what, elections, the press, borders">⚖ Rules</button>
       <button class="btn bv-only" data-act="bvreport" title="What your rules are doing to Bellevue: jobs, companies, incomes, rents, the city budget">🏙 Bellevue report</button>
       <span class="spacer"></span>
       <span class="muted small save-status"></span>
@@ -195,6 +199,7 @@ export class UI {
       else if (act === 'tv') this.tv.toggle();
       else if (act === 'stats') this.stats.toggle();
       else if (act === 'bvreport') this.bvreport.toggle();
+      else if (act === 'bvrules') this.editRules();
       else if (act === 'save') this.hooks.save();
       else if (act === 'load') this.hooks.load();
       else if (act === 'new') this.hooks.newWorld();
@@ -348,6 +353,19 @@ export class UI {
     this.left.querySelectorAll('.tabs button[data-tab]').forEach((x) => x.classList.toggle('on', (x as HTMLElement).dataset.tab === tab));
     this.chartsAt = -1;
     this.renderTab(true);
+  }
+
+  /** Bellevue: the rules screen, over a paused city; the new rules apply from now on. */
+  private editRules(): void {
+    const bv = this.sim.state.bv;
+    if (!bv) return;
+    const was = this.speed;
+    this.setSpeed(0);
+    void showPolicyScreen(bv.policy).then((next) => {
+      if (next) applyPolicy(this.sim.ctx, next);
+      this.setSpeed(was);
+      this.bvreport.update();
+    });
   }
 
   setSpeed(mult: number): void {
@@ -553,7 +571,7 @@ export class UI {
       ['Tallest building', tallest ? `${tallest.floors} floors` : '—', tallest ? `${ctx.fById.get(tallest.firm)?.name ?? BUILDINGS[tallest.kind].label}${tallest.floors > 1 ? ` · ${Math.round(tallest.floors * FLOOR_H)} m` : ''}` : ''],
       ['Cars', String(s.vehicles.filter((v) => v.kind === 'car' && v.owner !== OUTSIDE.id && !ctx.fById.get(v.owner)?.site).length)],
       ['Deaths / arrivals', `${s.counters.deaths} / ${s.counters.arrivals}`],
-      ...(s.bv ? [['City budget', `$${Math.round((s.bv.fiscal.revenueYear ?? 0) / 1e6)}M a year`] as [string, string], ['City reserves', `$${Math.round(s.bv.fiscal.reserves / 1e6)}M`] as [string, string]]
+      ...(s.bv ? [['Kind of city', classify(s.bv.policy).label] as [string, string], ['City budget', `$${Math.round((s.bv.fiscal.revenueYear ?? 0) / 1e6)}M a year`] as [string, string], [s.bv.fiscal.reserves < 0 ? 'City debt' : 'City reserves', `$${Math.round(Math.abs(s.bv.fiscal.reserves) / 1e6)}M`] as [string, string]]
         : g ? [['Treasury', money(treasury(ctx, g))] as [string, string], ['Government', g.label.replace(' democracy', '')] as [string, string], ['Next election', g.nextElection > 0 ? shortTime(g.nextElection) : 'none'] as [string, string]] : []),
     ];
     const adv = top.length ? `<div class="tile wide"><div class="l">Top advertisers (all channels, per day)</div><div class="adv">${top.map((f) => `<span class="link" data-firm="${f.id}"><i class="dot" style="background:${hsl(f.hue, 55, 50)}"></i>${esc(f.name)} <b>${spend(f).toFixed(1)}</b></span>`).join('')}</div></div>` : '';

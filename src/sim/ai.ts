@@ -10,6 +10,7 @@
 // rent flats or buy trailers and houses (built by construction companies),
 // and nobody lives off the land.
 
+import { rules } from './hooks';
 import { MINUTES_PER_DAY, MOVE, ONLINE, OUTSIDE } from './config';
 import { serviceDemand, serviceRate } from './production';
 import { cashOf, cityPop, dayOf, dayStart, hourOf, type Ctx } from './ctx';
@@ -893,7 +894,7 @@ function businessOptions(v: View): Option[] {
   const builders = hasBuilders(ctx);
   const climate = bizClimate(ctx);
   // Bellevue is a finished city: new businesses open at a real city's pace (see firms.ts noteFounding), not wherever a gap shows
-  const bvWait = !!ctx.s.bv && (ctx.s.data?.bvNextFound ?? 0) > ctx.s.tick;
+  const bvWait = (!!ctx.s.bv && (ctx.s.data?.bvNextFound ?? 0) > ctx.s.tick) || rules.founding?.(ctx) === false;
   for (const kind of BUSINESS_KINDS) {
     if (bvWait) break;
     const def = BUILDINGS[kind];

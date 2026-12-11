@@ -828,6 +828,8 @@ export interface Policy {
   rentCap: number; // max rent per unit per day, 0 = none
   maxFloors: number; // height limit, 0 = none
   minWage: number; // per shift, 0 = none
+  /** The most anyone may be paid per shift (0 = no limit). */
+  maxWage?: number;
   landPrice: number; // public land sells at this multiple of its assessed value
   priceCaps: boolean; // price controls on groceries and rent
   nationalizeAbove: number; // staff; firms this big become public (0 = never)
@@ -1293,6 +1295,12 @@ export interface Anchor {
   pool?: number;
   /** What it last weighed (for the report): yearly cost per employee here and in each alternative, $. */
   last?: { here: number; alts: Record<string, number>; share: number };
+  /** Run by the city now (a municipal utility). */
+  public?: boolean;
+  /** Trust lost when the city seized businesses: a penalty on coming back that fades over years. */
+  scar?: number;
+  /** Pulling its jobs out of the city fast (after a takeover or closed borders). */
+  leaving?: boolean;
 }
 
 /** A monthly snapshot of the Bellevue world, in real-scale numbers. */
@@ -1316,6 +1324,14 @@ export interface BvSnapshot {
   businesses: number;
   homeless: number;
   crime: number; // per 1,000 residents, a year
+  /** What kind of city the rules made it (policy.ts classify). */
+  regime?: string;
+  /** Share of jobs at businesses the city owns. */
+  publicJobs?: number;
+  /** Real people a year who wanted to leave but weren't allowed to. */
+  trapped?: number;
+  /** Shops and restaurants with empty shelves (share). */
+  shortages?: number;
 }
 
 /** Everything the Bellevue world keeps beyond the ordinary simulation. */
@@ -1336,6 +1352,27 @@ export interface BellevueState {
   regional?: { base: Record<number, { pay: number; kind: string; rent: number }>; jobs0: number };
   /** The city each map gate (s.gates, same order) leads to: Seattle, Redmond, Kirkland, Renton, Issaquah. */
   gateNames: string[];
+  /** What the city's economic and political rules are doing (system.ts). */
+  system?: BvSystem;
+  /** Every change to the rules during the run. */
+  policyLog?: { day: number; changes: string[]; regime: string }[];
+}
+
+/** The state of the city's own businesses, homes and borders (bellevue/system.ts). */
+export interface BvSystem {
+  regime: string;
+  /** Firms the city took over: who owned them, their old name, and the ownership level that covers them (9 = state media). */
+  seized: { id: number; name: string; owner: number; level: number }[];
+  /** Apartment buildings the city owns. */
+  homes: number[];
+  /** Today's flows, sim money: profits the city takes from its businesses, subsidies it pays them, rents, compensation paid. */
+  today: { profit: number; subsidy: number; rents: number; compensation: number; guarantee: number };
+  /** Pay cut by the pay cap, real $ a year, by person. */
+  cut: Record<number, number>;
+  /** People who wanted to leave this month but couldn't (sim people). */
+  trapped: number;
+  /** Ordinal for state-run businesses' names ("State Store No. 4"). */
+  nextNo: Record<string, number>;
 }
 
 export interface SimState {

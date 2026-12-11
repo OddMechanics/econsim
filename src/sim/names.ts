@@ -65,7 +65,11 @@ const SLOGANS = [
 ];
 
 /** Where business names come from when a world supplies its own (Bellevue: real businesses). */
-export const nameSource: { pick?: (rng: Rng, kind: BuildingKind, x?: number, y?: number) => string | undefined } = {};
+export const nameSource: {
+  pick?: (rng: Rng, kind: BuildingKind, x?: number, y?: number) => string | undefined;
+  /** People without made-up names (Bellevue): a label from their id instead. */
+  person?: (id: number, commuter: boolean) => string;
+} = {};
 
 export function firmName(rng: Rng, kind: BuildingKind, founderLast: string, x?: number, y?: number): string {
   const real = nameSource.pick?.(rng, kind, x, y);

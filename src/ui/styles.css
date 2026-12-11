@@ -776,3 +776,10 @@ table.trade tr.tot td { color: var(--text-muted); font-size: 11px; }
 .bv-num { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; margin: 2px 0; }
 
 body:not(.bellevue) .bv-only { display: none; }
+.regime { padding: 10px 12px; margin: 10px 0 14px; border-radius: 8px; background: var(--surface-2, rgba(127, 127, 127, 0.08)); display: flex; flex-direction: column; gap: 6px; }
+.rg-name b { font-size: 1.05em; }
+.rg-axis { display: grid; grid-template-columns: 14em 1fr 14em; gap: 8px; align-items: center; font-size: 0.8em; color: var(--text-secondary, #666); }
+.rg-axis span:last-child { text-align: right; }
+.rg-bar { position: relative; height: 6px; border-radius: 3px; background: linear-gradient(90deg, rgba(127, 127, 127, 0.15), rgba(127, 127, 127, 0.35)); }
+.rg-bar i { position: absolute; top: -4px; width: 4px; height: 14px; margin-left: -2px; border-radius: 2px; background: var(--accent, #3987e5); }
+.bv-changes { margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }

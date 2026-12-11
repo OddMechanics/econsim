@@ -18,6 +18,10 @@ import { annualIncome, fiscalDaily } from './fiscal';
 import { bvHooks } from './hooks';
 import { regionalDemand } from './regional';
 import { BV, gateFor, shiftPay } from './setup';
+import { systemDaily, systemOf } from './system';
+import { relabel } from './names';
+import { classify } from './policy';
+import { RETAIL_GOODS } from '../goods';
 
 // residents who work elsewhere are paid when they come home
 offmapPaid.push((ctx, p, pay) => { if (ctx.s.bv) addCash(ctx, p.id, pay); });
@@ -37,6 +41,7 @@ export function bellevueDaily(ctx: Ctx): void {
   if (day % 7 === 3) anchorsWeekly(ctx);
   // the big employers' head offices cover their Bellevue payroll
   for (const a of bv.anchors) { const f = ctx.fById.get(a.firm); if (f && f.cash < 1e5) f.cash = 1e6; }
+  systemDaily(ctx);
   fiscalDaily(ctx);
   if (day % 2 === 0) snapshot(ctx);
 }
@@ -64,11 +69,16 @@ function commuters(ctx: Ctx): void {
 
 /** Jobs nobody here has taken for a day are filled by people from around the region (new commuters). */
 function fillJobs(ctx: Ctx): void {
-  const s = ctx.s;
-  let budget = 60;
+  const s = ctx.s, p0 = s.bv!.policy;
+  // closed borders: nobody comes in; exit permits: fewer
+  if (p0.exit >= 2) return;
+  let budget = p0.exit === 1 ? 20 : 60;
+  const city = s.polities[0]?.firm;
   for (const post of s.postings.slice()) {
     if (budget <= 0) break;
     if (s.tick - post.t < MINUTES_PER_DAY * 0.8) continue;
+    // guaranteed city jobs are for residents
+    if (p0.jobGuarantee > 0 && post.firm === city) continue;
     const site = ctx.bById.get(post.site);
     const f = ctx.fById.get(post.firm);
     if (!site || !f || f.closed) continue;
@@ -77,6 +87,7 @@ function fillJobs(ctx: Ctx): void {
       const city = pickCity(ctx);
       const p = newPerson(ctx, site.x, site.y);
       p.commuter = { gate: gateFor(ctx, city), from: city };
+      relabel(p);
       const gt = s.gates[p.commuter.gate] ?? s.gates[0];
       p.x = p.px = gt.x; p.y = p.py = gt.y;
       p.inside = OFFMAP;
@@ -114,20 +125,25 @@ function newPerson(ctx: Ctx, x: number, y: number): Person {
 function residentsMove(ctx: Ctx): void {
   const s = ctx.s, bv = s.bv!, p0 = bv.policy;
   const perDay = 0.08 / bv.daysPerYear;
+  const sys = systemOf(ctx), regime = classify(p0);
   const services = (bv.fiscal as { services?: number }).services ?? 1;
   const residents = s.people.filter((p) => !p.commuter);
   for (const p of residents) {
     const income = annualIncome(ctx, p);
     // how much more it costs them to live here than next door: the city income tax, worse services
-    const extra = (income * p0.cityIncomeTax) / 100 + (services < 0.95 ? (0.95 - services) * 40_000 : 0);
-    const push = 1 + extra / 4000;
+    const extra = (income * p0.cityIncomeTax) / 100 + (services < 0.95 ? (0.95 - services) * 40_000 : 0) + (sys.cut[p.id] ?? 0) * 0.5;
+    // and how much they mind the city's politics (one party, a state press, being told where to live)
+    const push = (1 + extra / 4000) * (1 + 2.5 * regime.auth);
     if (!ctx.rng.chance(perDay * push)) continue;
+    // with exit permits most are refused; with closed borders all are
+    if (p0.exit >= 2 || (p0.exit === 1 && ctx.rng.chance(0.7))) { sys.trapped++; continue; }
     if (p.job >= 0) {
       // keep the Bellevue job, live in Kirkland or Redmond and drive in
       const city = pickCity(ctx);
       moveOut(ctx, p);
       p.commuter = { gate: gateFor(ctx, city), from: city };
       p.outsideJob = undefined;
+      relabel(p);
       if (extra > 2000) log(ctx, 'arrival', `${p.name} moved to ${city} (the city income tax would cost them $${Math.round(extra).toLocaleString('en-US')} a year) and now commutes in.`, { who: p.id });
     } else {
       bvHooks.remove(p);
@@ -143,7 +159,9 @@ function residentsMove(ctx: Ctx): void {
   }
   const vacancy = units ? vacant.length / units : 0;
   const pull = Math.max(0.2, Math.min(3, 1 + 6 * (vacancy - 0.05)));
-  let n = Math.round(residents.length * perDay * pull + ctx.rng.range(-0.5, 0.5));
+  // newcomers: none over closed borders, fewer with permits, fewer still to a one-party city
+  const open = p0.exit >= 2 ? 0 : p0.exit === 1 ? 0.4 : 1;
+  let n = Math.round(residents.length * perDay * pull * open * (1 - 0.6 * regime.auth) + ctx.rng.range(-0.5, 0.5));
   for (let i = vacant.length - 1; i > 0; i--) { const j = Math.floor(ctx.rng.next() * (i + 1)); [vacant[i], vacant[j]] = [vacant[j], vacant[i]]; }
   for (const { b, i } of vacant) {
     if (n <= 0) break;
@@ -228,10 +246,31 @@ export function snapshot(ctx: Ctx): void {
     businesses: s.firms.filter((f) => !f.closed && !f.anchor && !ctx.govOfFirm.has(f.id) && f.sites.length).length,
     homeless: res.filter((p) => p.home < 0).length * BV.scale,
     crime: ((g?.data?.crimes ?? 0) * BV.scale * 1000) / Math.max(1, res.length * BV.scale) * (bv.daysPerYear / 7),
+    regime: classify(bv.policy).label,
+    publicJobs: s.contracts.length ? s.contracts.filter((c) => { const f = ctx.fById.get(c.firm); return !!f && (f.gov !== undefined || ctx.govOfFirm.has(f.id)); }).length / s.contracts.length : 0,
+    trapped: (systemOf(ctx).trapped * BV.scale * bv.daysPerYear) / 2,
+    shortages: shortages(ctx),
   };
+  systemOf(ctx).trapped = 0;
   bv.history.push(snap);
   fz.month = {};
   void officeRent;
+}
+
+/** Share of shops with empty shelves (no food on them). */
+function shortages(ctx: Ctx): number {
+  let shops = 0, empty = 0;
+  for (const f of ctx.s.firms) {
+    if (f.closed || f.kind !== 'store') continue;
+    for (const id of f.sites) {
+      const b = ctx.bById.get(id);
+      if (!b || !b.store) continue;
+      shops++;
+      const food = RETAIL_GOODS.slice(0, 5).reduce((t, g) => t + (b.store[g] ?? 0), 0);
+      if (food < 1) empty++;
+    }
+  }
+  return shops ? empty / shops : 0;
 }
 
 /** Days of the year for display: "spring 2027". */

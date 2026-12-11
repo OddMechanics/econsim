@@ -379,3 +379,21 @@ names; keep the made-up world and add a start screen to pick between them.
 - At the user's request we dropped the PR's TV timeline (no TV in year 1, then black-and-white, color, cable): the city is present-day, so TV and the full schedule exist from day one (`TV_SCHEDULE` in sim/television.ts).
 - Kept from the PR: a ruined studio can't broadcast, and a closed station no longer counts as "something on tonight".
 - `npm run test:tv` (scripts/tv-check.ts) checks that a day-one station airs every scheduled show.
+
+## 2026-12-10: Bellevue rules you can change any time; communism from the sliders; no names
+- User: "I want to be able to have some fun with this, such as making the city of bellevue communist", "do not make
+  something like a checkbox … I want to be able to make settings that change the government policies and when I change
+  enough settings that correspond to communism then that can happen"; "remove names" (people's names, in Bellevue).
+  Answers: rules changeable any time; big employers leave fast after a takeover; economic + political sliders.
+- policy.ts: 10 new sliders (public housing, pay cap, job guarantee, ownership, compensation, prices, elections, press,
+  leaving the city, ads; the rent cap now runs from a freeze to no cap) and `classify()` (econ/authority → label).
+- system.ts (new): takeovers and hand-backs, subsidies and surplus, public housing and rents, pay cap, borders, state
+  slogans in place of ads, the regime and the city's name; `applyPolicy()` logs changes. Hooks in the base sim
+  (`rules` in sim/hooks.ts): price caps (firms.ts), rent raises (housing.ts), ad bans (advertising.ts), founding ban
+  (ai.ts); `Policy.maxWage` in offerWage. None are set in the made-up world.
+- companies.ts: rules costs in the location model, `leaveFast()`, trust scar; fitted so today's rules stay steady.
+- fiscal.ts: city businesses' surplus and public rents as revenue; subsidies and guaranteed jobs as spending that
+  can't be cut; compensation from the reserves.
+- UI: ⚖ Rules button (pauses, edits, applies), live "what kind of city" readout on the policy screen, the report shows
+  the regime, the rule changes, jobs at city-run businesses and people refused leave.
+- People in Bellevue are "Resident #id"/"Commuter #id" (no-break space, so "first name" code keeps the whole label).

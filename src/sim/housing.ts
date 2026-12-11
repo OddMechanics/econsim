@@ -8,7 +8,7 @@ import { addCash, cashOf, log, nameOf, principalOf, type Ctx } from './ctx';
 import { polityAt } from './government';
 import { sellBuilding } from './estate';
 import { BUILDINGS, comfortOf, EDIBLE } from './goods';
-import { onFinished } from './hooks';
+import { onFinished, rules } from './hooks';
 import type { Building, BuildingKind, Person } from './types';
 import { tally } from './stats';
 
@@ -146,9 +146,9 @@ export function housingDaily(ctx: Ctx): void {
       if (u.rent <= 0) u.rent = initialRent(ctx, b);
       if (u.tenant >= 0) {
         // sitting tenants get a raise only once a week, and only when the building is nearly full
-        if (vacancy < 0.1 && ctx.rng.chance(1 / 7)) u.rent *= 1.03;
+        if (vacancy < 0.1 && ctx.rng.chance(1 / 7)) u.rent *= Math.min(1.03, rules.rentRaise?.(ctx, b, true) ?? 1.03);
       } else {
-        u.rent *= vacancy > 0.3 ? 0.95 : vacancy > 0.1 ? 0.98 : 1.03;
+        u.rent *= vacancy > 0.3 ? 0.95 : vacancy > 0.1 ? 0.98 : Math.min(1.03, rules.rentRaise?.(ctx, b, false) ?? 1.03);
         u.rent = Math.max(floor, u.rent);
       }
       if (cap > 0 && u.rent > cap) u.rent = cap;

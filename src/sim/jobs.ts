@@ -213,5 +213,8 @@ export function offerWage(ctx: Ctx, f: Firm, role: Role): number {
   const subsistence = 3.5 * (owner?.prices.groceries.p ?? 1.5);
   const site = ctx.bById.get(f.sites[0]);
   const g = site ? polityAt(ctx, site.x, site.y) : undefined;
-  return Math.max(subsistence, g?.policy.minWage ?? 0, 0.5 * own + 0.5 * market);
+  const wage = Math.max(subsistence, g?.policy.minWage ?? 0, 0.5 * own + 0.5 * market);
+  // a legal cap on pay (never below the minimum wage)
+  const cap = g?.policy.maxWage ?? 0;
+  return cap > 0 ? Math.max(g?.policy.minWage ?? 0, Math.min(cap, wage)) : wage;
 }

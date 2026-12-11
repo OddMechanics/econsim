@@ -6,8 +6,10 @@
 
 import type { Simulation } from '../sim/sim';
 import type { BvSnapshot } from '../sim/types';
-import { POLICY_FIELDS, TODAY, fmtPolicy } from '../sim/bellevue/policy';
+import { classify, POLICY_FIELDS, TODAY, fmtPolicy } from '../sim/bellevue/policy';
 import { compact, percent, TimeChart, type Series } from './statcharts';
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 const money = (v: number) => (Math.abs(v) >= 1e6 ? `$${(v / 1e6).toFixed(v >= 1e8 ? 0 : 1)}M` : `$${Math.round(v).toLocaleString('en-US')}`);
 const people = (v: number) => Math.round(v).toLocaleString('en-US');
@@ -90,6 +92,10 @@ export class BellevueReport {
       (h) => [{ name: 'Businesses', color: COLORS[3], values: h.map((s) => s.businesses) }]);
     add('Homelessness', 'Residents without a home.', { kind: 'area', fmt: compact },
       (h) => [{ name: 'Homeless', color: COLORS[1], values: h.map((s) => s.homeless) }]);
+    add('Jobs at city-run businesses', 'Share of jobs in Bellevue at businesses the city owns (its offices, utilities and the businesses it has taken over).', { kind: 'area', fmt: percent },
+      (h) => [{ name: 'City-run', color: COLORS[2], values: h.map((s) => s.publicJobs ?? 0) }]);
+    add("Wanted to leave but couldn't", 'Real people a year who tried to move away and were refused (exit permits or closed borders).', { kind: 'area', fmt: compact },
+      (h) => [{ name: 'Refused', color: COLORS[1], values: h.map((s) => s.trapped ?? 0) }]);
   }
 
   /** Redraw when there's a new snapshot (and the window is open). */
@@ -121,8 +127,10 @@ export class BellevueReport {
     const moved = bv.anchors.reduce((t, a) => t + Object.values(a.moved).reduce((u, v) => u + v, 0), 0);
     const anchorNow = bv.anchors.reduce((t, a) => t + a.jobs, 0);
     const services = bv.fiscal.services ?? 1;
+    const when = (d: number) => { const y = bv.startYear + d / bv.daysPerYear; return `${['winter', 'spring', 'summer', 'autumn'][Math.floor((y % 1) * 4)]} ${Math.floor(y)}`; };
+    const history = (bv.policyLog ?? []).slice(-5).reverse().map((e) => `<div><span class="muted">${when(e.day)}:</span> ${e.changes.map((c) => esc(c)).join(' · ')} <span class="muted">→ ${esc(e.regime)}</span></div>`).join('');
     this.head.innerHTML = !last ? '<p class="muted" style="padding:0 14px">The first numbers come in after a couple of days.</p>' : `
-      <div class="bv-rules small">Rules for this run: ${rules}</div>
+      <div class="bv-rules small">What kind of city: <b>${esc(classify(bv.policy).label)}</b>. Rules now: ${rules}${history ? `<div class="bv-changes">${history}</div>` : ''}</div>
       <div class="bv-tiles">
         ${tile('Jobs in Bellevue', people(last.jobs), delta(first.jobs, last.jobs, people))}
         ${tile('Big employers here', people(anchorNow), moved > 0 ? `${people(moved)} jobs moved out ·` : '')}

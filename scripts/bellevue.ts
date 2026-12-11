@@ -1,4 +1,4 @@
-// Headless Bellevue run: npx tsx scripts/bellevue.ts [days] [preset]
+// Headless Bellevue run: npx tsx scripts/bellevue.ts [days] [preset | {policy json}] [day {policy json to switch to on that day}]
 import { readFileSync } from 'fs';
 import { setBellevueMap } from '../src/sim/bellevue/map';
 import { createBellevueState } from '../src/sim/bellevue/setup';
@@ -6,7 +6,10 @@ import { PRESETS, withPreset } from '../src/sim/bellevue/policy';
 import { Simulation } from '../src/sim/sim';
 
 const days = +(process.argv[2] ?? 0);
-const preset = PRESETS.find((p) => p.name.toLowerCase().includes((process.argv[3] ?? 'today').toLowerCase())) ?? PRESETS[0];
+const arg = process.argv[3] ?? 'today';
+const preset = arg.startsWith('{') ? { name: arg, policy: JSON.parse(arg) } : PRESETS.find((p) => p.name.toLowerCase().includes(arg.toLowerCase())) ?? PRESETS[0];
+const switchDay = +(process.argv[4] ?? -1);
+const switchTo = process.argv[5] ? JSON.parse(process.argv[5]) : null;
 setBellevueMap(JSON.parse(readFileSync('public/data/bellevue.json', 'utf8')));
 let t = Date.now();
 const s = createBellevueState(7, withPreset(preset.policy));
@@ -25,6 +28,7 @@ if (days) {
   const sim = new Simulation(s);
   for (let d = 0; d < days; d++) {
     t = Date.now();
+    if (d === switchDay && switchTo) { s.bv!.policy = { ...s.bv!.policy, ...switchTo }; console.log('=== switched rules', JSON.stringify(switchTo)); }
     for (let i = 0; i < 1440; i++) {
       sim.step();
       if (d < 2 && (i === 6 * 60 || i === 18 * 60 || i === 22 * 60)) {
@@ -39,10 +43,10 @@ if (days) {
     }
     const r = s.people.filter((p) => !p.commuter);
     const h = s.bv!.history[s.bv!.history.length - 1];
-    if (h && (d % 5 === 4 || days <= 10)) console.log('   snap', JSON.stringify({ res: h.residents, com: h.commuters, jobs: h.jobs, unemp: +h.unemployment.toFixed(3), inc: Math.round(h.medianIncome), pov: +h.poverty.toFixed(3), rent: Math.round(h.medianRent), home: +h.homeValue.toFixed(1), offVac: +h.officeVacancy.toFixed(2), shopVac: +h.shopVacancy.toFixed(2), rev: Object.fromEntries(Object.entries(h.revenue).map(([k, v]) => [k, Math.round(v / 1e6)])), spend: Math.round(h.spending / 1e6), biz: h.businesses }));
+    if (h && (d % 5 === 4 || days <= 10)) console.log('   snap', JSON.stringify({ res: h.residents, com: h.commuters, jobs: h.jobs, unemp: +h.unemployment.toFixed(3), inc: Math.round(h.medianIncome), pov: +h.poverty.toFixed(3), rent: Math.round(h.medianRent), home: +h.homeValue.toFixed(1), offVac: +h.officeVacancy.toFixed(2), shopVac: +h.shopVacancy.toFixed(2), rev: Object.fromEntries(Object.entries(h.revenue).map(([k, v]) => [k, Math.round(v / 1e6)])), spend: Math.round(h.spending / 1e6), resv: Math.round(h.reserves / 1e6), biz: h.businesses, regime: h.regime, pub: +(h.publicJobs ?? 0).toFixed(2), trapped: Math.round(h.trapped ?? 0), short: +(h.shortages ?? 0).toFixed(2), homeless: h.homeless }));
     if (d % 5 === 4 || days <= 10) console.log(`day ${d + 1} ${((Date.now() - t) / 1000).toFixed(1)}s  people ${s.people.length} res ${r.length} jobs ${s.contracts.length} firms ${s.firms.filter((f) => !f.closed).length} homeless ${count((p) => p.home < 0, r)} deaths ${s.counters.deaths}`);
   }
 }
 if (days) console.log('anchors', s.bv!.anchors.map((a) => `${a.name} ${Math.round(a.jobs)} (target ${Math.round(a.target)}, moved ${JSON.stringify(Object.fromEntries(Object.entries(a.moved).map(([k, v]) => [k, Math.round(v)])))})`).join('\n'));
-for (const l of s.log.filter((l) => /moving|adding|cutting|balanced|moved to/.test(l.text)).slice(-15)) console.log('  log', Math.round(l.t / 1440), l.text);
+for (const l of s.log.filter((l) => /moving|adding|cutting|balanced|moved to|took over|is now|left Bellevue|pay cap|borders|returned|handed/.test(l.text)).slice(-40)) console.log('  log', Math.round(l.t / 1440), l.text);
 if (days) console.log('dead', JSON.stringify(s.dead.map((d) => [d.name, d.cause, Math.round(d.died / 1440)])));

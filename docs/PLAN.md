@@ -45,8 +45,31 @@ So there are now two worlds, picked on a start screen (src/ui/startscreen.ts; `?
   Concur, Bungie, Valve, eBay) sit in their real towers. Each season (every 7 days) each one compares what a job costs it
   per year in Bellevue, Seattle, Redmond and out of state (pay, office rent, B&O, payroll and head taxes) and moves jobs
   toward the cheapest, at most +15%/−20% a year. Their pull is fitted so today's rules keep today's headcount.
-- The rules (src/sim/bellevue/policy.ts) are set once on the policy screen; presets include a Seattle-style payroll
-  tax, a big tax hike on big companies, a 5% city income tax, low taxes, more homes and a $30 minimum wage.
+- The rules (src/sim/bellevue/policy.ts) are set on the policy screen at the start and can be changed any time with the
+  ⚖ Rules button (the city pauses while you edit; changes are logged and listed in the report). Presets include a
+  Seattle-style payroll tax, a big tax hike on big companies, a 5% city income tax, low taxes, more homes and a $30
+  minimum wage.
+- **What kind of city it is** follows from the rules, never from a switch (user, 2026-12-10: "when I change enough
+  settings that correspond to communism then that can happen"). Besides taxes and spending there are sliders for: rent
+  cap (down to a freeze), city-owned rental homes (0–100%), a pay cap (× a minimum-wage year), guaranteed city jobs,
+  businesses the city owns (none / utilities and the hospital / + big companies / + most / every one), compensation to
+  owners, prices (market / caps on food / the city sets all), elections (free / one party / none), press (free /
+  licensed / state only), leaving the city (free / permits / closed) and commercial advertising (allowed / no street
+  ads / banned). `classify()` scores each rule toward "the city owns and plans" (econ) and "people have no say"
+  (authority) and names the mix: market economy, social democracy, democratic socialism, one-party state capitalism,
+  … and a **communist city** (econ ≥ 0.7 and authority ≥ 0.6), when the city is renamed the Bellevue People's Commune.
+  The screen shows where the current sliders put the city, live.
+- What the rules do (src/sim/bellevue/system.ts, daily): the city takes over businesses a few a day, biggest first
+  (renamed "State Store No. 4" etc. under communism, or when a chain's brand leaves), and hands them back if the slider
+  goes down; it tops up its businesses when short and takes their surplus into the budget; buys or takes apartment
+  buildings and charges a quarter of each tenant's income; caps pay (new hires and existing contracts) and prices;
+  hires the unemployed as clerks; closes the borders (commuters stop, residents lose jobs outside, nobody moves in or
+  out; people who try to leave are counted); replaces street ads with the city's slogans when it's authoritarian. The
+  big employers price in pay caps, one-party rule, censorship and exit permits, and leave **fast** (15% of their
+  Bellevue jobs a day) when the city would take their offices or their staff can't cross the city line (user's choice);
+  after a takeover their trust comes back only over about five years. PSE becomes Bellevue City Light under public
+  utilities (as Seattle City Light is).
+- People have no names in Bellevue (user, 2026-12-10): "Resident #1234" or "Commuter #1234".
 - The city budget (src/sim/bellevue/fiscal.ts): about $430M a year (sales 116M, property levy 116M growing 1% a year,
   B&O 95M, utility 41M, other 62M), matched to the sim on day 3; taxes are charged to whoever pays them. No council: a city
   manager cuts services when reserves fall below two months of spending.
@@ -63,8 +86,14 @@ So there are now two worlds, picked on a start screen (src/ui/startscreen.ts; `?
 - Only 25% of a company's revenue is counted as Bellevue receipts for B&O (apportionment guess).
 - Commuters only exist while in Bellevue; jobs elsewhere are a wage and a drive off the map. Schools aren't simulated
   (students just stay home).
-- Rent rules (height limit, middle housing, rent cap) are on the policy screen but don't do anything yet; the minimum wage
-  sets the sim's legal minimum.
+- The rent cap now limits raises (sitting tenants; empty homes too at 3% or less). Height limit and middle housing are
+  on the policy screen but don't do anything yet; the minimum wage sets the sim's legal minimum.
+- Regime thresholds and weights (policy.ts classify): ownership counts most (34%), then the pay cap (14%), prices (13%),
+  public housing (12%); on the authority side elections 38%, press 30%, borders 20%. Takeovers: up to 6 businesses and 4
+  apartment blocks a day; a business is valued at its cash plus ~4 months of takings; public businesses are topped up
+  to 5 days of payroll and pay anything over 20 days into the budget; public rents net 30% after upkeep; guaranteed jobs
+  pay 1.15× the minimum wage and the city can't keep the promise when its budget runs out. Big employers' risk premiums
+  (share of pay per step): one party 6%, press 5% (10% for software), borders 20%, price controls 3%. All judgment.
 - People keep making their own choices as in the made-up city; no new towers are forced (only what OSM shows today).
 - Real names everywhere (src/sim/bellevue/names.ts): every shop, restaurant, bank, clinic and office takes the name of
   the nearest real business of its kind from OpenStreetMap (1,942 of them, added by scripts/bellevue/add_businesses.py).

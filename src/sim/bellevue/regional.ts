@@ -46,7 +46,10 @@ function demandFor(ctx: Ctx, kind: string, jobs: number): number {
   if (!k) return 0;
   // the city's slice of a ~10.35% sales tax: each point more sends about 2% of shoppers elsewhere
   const tax = Math.max(0.3, 1 - (2 * (ctx.s.bv!.policy.salesTaxCity - 0.95)) / 10.35);
-  return (1 - k.jobs + k.jobs * Math.min(1.5, jobs)) * (k.sales ? tax : 1);
+  // customers from outside need to get in: permits keep many away, closed borders all of them
+  const exit = ctx.s.bv!.policy.exit;
+  const open = exit >= 2 ? 0 : exit === 1 ? 0.5 : 1;
+  return (1 - k.jobs + k.jobs * Math.min(1.5, jobs)) * (k.sales ? tax : 1) * open;
 }
 
 /** Daily: pay each place its regional customers' spending; keep businesses managed; fill empty shopfronts. */

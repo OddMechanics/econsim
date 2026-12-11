@@ -2,7 +2,7 @@ import { MINUTES_PER_DAY, NEEDS, OUTSIDE, POPULATION, WAGES } from './config';
 import { healthCap, seriousDrain } from './health';
 import { cityPop, isNight, log, newId, type Ctx } from './ctx';
 import { BUILDINGS, DURABLES, EDIBLE, emptyInv, GOOD } from './goods';
-import { randomName } from './names';
+import { nameSource, randomName } from './names';
 import { nearestRoadPoint } from './roads';
 import { initPolitics, ORIGINS } from './ideology';
 import { GATE, GOODS, type Good, type Looks, type Person, type PriceBelief } from './types';
@@ -74,6 +74,7 @@ export function createPerson(ctx: Ctx, x: number, y: number, money: number, food
   p.pol = initPolitics(ctx, p);
   // schooling shows in how much they think their time is worth
   p.hourly *= 0.8 + 0.035 * (edu - 8);
+  if (nameSource.person) p.name = nameSource.person(p.id, false);
   ctx.s.people.push(p);
   ctx.byId.set(p.id, p);
   return p;

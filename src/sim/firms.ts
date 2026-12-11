@@ -12,7 +12,7 @@ import { hire, layOff, offerWage, postJob, staffAt } from './jobs';
 import { buyNow, learnPrices, listAsk, placeBid, hasBid } from './market';
 import { firmName, slogan } from './names';
 import { startConstruction, yardFirms } from './construction';
-import { sellHooks } from './hooks';
+import { rules, sellHooks } from './hooks';
 import { borrow, lendingCapacity } from './finance';
 import { leaseUnit, vacantUnits, vacate } from './leases';
 import { referenceWage } from './government';
@@ -446,6 +446,8 @@ function reprice(ctx: Ctx, f: Firm, b: Building, owner: Person): void {
       if (b.store[g] > Math.max(4, sold * 4)) markup *= 0.97;
       else if (b.store[g] < 1 && sold > 0.5) markup *= 1.04;
       f.prices[g] = cost * Math.min(2.2, Math.max(1.1, markup));
+      const cap = rules.maxMarkup?.(ctx, g);
+      if (cap !== undefined) f.prices[g] = Math.min(f.prices[g], cost * cap);
     }
   }
   if (def.service === 'meal') {
@@ -455,6 +457,8 @@ function reprice(ctx: Ctx, f: Firm, b: Building, owner: Person): void {
     let price = f.prices.meal ?? base * 2;
     if (meals < 6) price *= 0.96; else if (meals > 25) price *= 1.04;
     f.prices.meal = Math.max(base, price);
+    const cap = rules.maxMarkup?.(ctx, 'meal');
+    if (cap !== undefined) f.prices.meal = Math.min(f.prices.meal, base * cap);
   }
   if (def.service === 'freight') {
     const open = ctx.s.shipments.filter((s) => s.status === 'open').length;

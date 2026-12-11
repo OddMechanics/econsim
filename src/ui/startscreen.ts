@@ -1,9 +1,10 @@
 // The start screen: pick a world (the made-up city that grows from nothing,
 // or Bellevue, Washington as it is today), continue a saved one or start a
 // new one. A new Bellevue starts with the policy screen: you set the city's
-// rules up front (there's no council in that world to change them later).
+// rules up front, and can change them any time during the run (the Rules
+// button opens the same screen).
 
-import { fmtPolicy, POLICY_FIELDS, PRESETS, TODAY, withPreset, type BellevuePolicy, type PolicyField } from '../sim/bellevue/policy';
+import { classify, fmtPolicy, POLICY_FIELDS, PRESETS, TODAY, withPreset, type BellevuePolicy, type PolicyField } from '../sim/bellevue/policy';
 
 export type StartChoice =
   | { world: 'made-up'; fresh: boolean }
@@ -58,10 +59,26 @@ export function showStartScreen(saved: SavedInfo): Promise<StartChoice> {
   });
 }
 
-/** Set Bellevue's rules. Resolves with the policy, or null to go back. */
-export function showPolicyScreen(): Promise<BellevuePolicy | null> {
+/** What kind of city these rules make, for the top of the screen. */
+function regimeHtml(p: BellevuePolicy): string {
+  const r = classify(p);
+  const bar = (v: number, left: string, right: string) =>
+    `<div class="rg-axis"><span>${left}</span><div class="rg-bar"><i style="left:${(v * 100).toFixed(1)}%"></i></div><span>${right}</span></div>`;
+  return `<div class="rg-name">With these rules Bellevue is: <b>${r.label}</b>${r.name !== 'City of Bellevue' ? ` (the ${r.name})` : ''}</div>
+    ${bar(r.econ, 'Free market', 'The city owns and plans everything')}
+    ${bar(r.auth, 'Free elections, press and movement', 'None of them')}
+    ${r.why.length ? `<div class="muted small">Mostly because: ${r.why.join('; ')}.</div>` : ''}`;
+}
+
+/**
+ * Set Bellevue's rules. Resolves with the policy, or null to go back. With
+ * `current`, it's the in-game screen: it starts from the rules in force and
+ * applies changes from now on.
+ */
+export function showPolicyScreen(current?: BellevuePolicy): Promise<BellevuePolicy | null> {
   return new Promise((resolve) => {
-    let policy: BellevuePolicy = { ...TODAY };
+    const live = !!current;
+    let policy: BellevuePolicy = { ...TODAY, ...(current ?? {}) };
     const el = document.createElement('div');
     el.id = 'start';
     const groups = [...new Set(POLICY_FIELDS.map((f) => f.group))];
@@ -81,12 +98,13 @@ export function showPolicyScreen(): Promise<BellevuePolicy | null> {
       el.innerHTML = `
         <div class="start-card wide">
           <h1>Bellevue's rules</h1>
-          <p class="muted">These hold for the whole run: there's no council or election in this world to change them. Each starts at today's real value; try a ready-made "what if", or set your own.</p>
+          <p class="muted">${live ? 'Change any rule and apply it: it takes effect from today. Highlighted rules differ from the real Bellevue of 2026.' : 'Each starts at today\'s real value; try a ready-made "what if", or set your own. You can change them any time during the run.'} What kind of city it becomes follows from the mix: there's no switch for it.</p>
+          <div class="regime" data-regime>${regimeHtml(policy)}</div>
           <div class="presets">${PRESETS.map((p, i) => `<button class="btn" data-preset="${i}" title="${p.what}">${p.name}</button>`).join('')}</div>
           <div class="pol-groups">${groups.map((g) => `<div class="pol-group"><h3>${g}</h3>${POLICY_FIELDS.filter((f) => f.group === g).map(field).join('')}</div>`).join('')}</div>
           <div class="row end">
-            <button class="btn" data-act="back">Back</button>
-            <button class="btn primary" data-act="start">Start Bellevue</button>
+            <button class="btn" data-act="back">${live ? 'Cancel' : 'Back'}</button>
+            <button class="btn primary" data-act="start">${live ? 'Apply the new rules' : 'Start Bellevue'}</button>
           </div>
           <p class="muted small">One simulated person stands for 60 real people; a year passes in 30 game days (about 6–10 minutes at the fastest speed). Companies decide where to put their jobs each season; the city manager balances the budget.</p>
         </div>`;
@@ -102,6 +120,8 @@ export function showPolicyScreen(): Promise<BellevuePolicy | null> {
       const out = el.querySelector(`[data-v="${k}"]`);
       if (out) out.textContent = fmtPolicy(f, policy[k]);
       t.closest('.pol')?.classList.toggle('changed', policy[k] !== TODAY[k]);
+      const rg = el.querySelector('[data-regime]');
+      if (rg) rg.innerHTML = regimeHtml(policy);
     });
     el.addEventListener('click', (ev) => {
       const t = (ev.target as HTMLElement).closest('button');

@@ -35,6 +35,7 @@ import { TOWERS } from './goods';
 import { heardOfFirm } from './places';
 import { poll } from './elections';
 import { tally } from './stats';
+import { rules } from './hooks';
 import type { AdChannel, AdLogEntry, AdPlacement, Election, Firm, Person, Post } from './types';
 
 // ------------------------------------------------------------------ spots
@@ -201,6 +202,7 @@ function adcos(ctx: Ctx): Firm[] {
 
 /** An ad company puts up new spaces when most of its spaces are rented (it pays for the structure and the spot). */
 function growInventory(ctx: Ctx, f: Firm): void {
+  if (rules.ads && !rules.ads(ctx).street) return;
   const mine = ctx.s.ads.filter((a) => a.owner === f.id);
   const rented = mine.filter((a) => a.sponsor >= 0).length;
   if (mine.length >= 12 && rented / mine.length < 0.7) return;
@@ -445,7 +447,9 @@ export function adsDaily(ctx: Ctx): void {
     if (!p.pol.neg) continue;
     for (const k of Object.keys(p.pol.neg)) { const v = p.pol.neg[+k] * 0.85; if (v < 0.02) delete p.pol.neg[+k]; else p.pol.neg[+k] = v; }
   }
+  const allowed = rules.ads?.(ctx) ?? { any: true, street: true };
   for (const f of ctx.s.firms) {
+    if (!allowed.any) break;
     if (f.closed || ctx.govOfFirm.has(f.id)) continue;
     const def = BUILDINGS[f.kind];
     if (!def.service && !def.output) continue;
@@ -472,7 +476,7 @@ export function adsDaily(ctx: Ctx): void {
     const spend = f.adSpend;
     streetWanted += budget * split.street;
     // street ads are rented by the week: only when not already renting
-    if (!ctx.s.ads.some((a) => a.sponsor === f.id && a.owner !== undefined && a.expires > ctx.s.tick + MINUTES_PER_DAY)) spend.street = buyStreet(ctx, f, budget * split.street, headline, f.slogan);
+    if (allowed.street && !ctx.s.ads.some((a) => a.sponsor === f.id && a.owner !== undefined && a.expires > ctx.s.tick + MINUTES_PER_DAY)) spend.street = buyStreet(ctx, f, budget * split.street, headline, f.slogan);
     spend.net = buyOnline(ctx, f.id, budget * split.net, consumer ? { geo, aud } : {});
     if (channel && split.tv > 0 && budget * split.tv * 2 > channel.channel!.adPrice && ctx.rng.chance(0.5)) {
       if (pay(ctx, f.id, channel.id, channel.channel!.adPrice, false) > 0) { adSlots.push({ day: dayOf(ctx.s.tick), outlet: channel.id, sponsor: f.id }); spend.tv = channel.channel!.adPrice; }

@@ -61,7 +61,7 @@ export function costPerJob(ctx: Ctx, a: Anchor, where: string): number {
   const receipts = a.revenuePerJob * APPORTION;
   switch (where) {
     case 'Bellevue':
-      return a.pay * (1 + (p.payrollTax / 100) * hi) + p.headTax + a.sqft * (officeRent(ctx) + p.bnoSqft) + receipts * (p.bnoRate / 100 + STATE_BNO);
+      return a.pay * (1 + (p.payrollTax / 100) * hi) + p.headTax + a.sqft * (officeRent(ctx) + p.bnoSqft) + receipts * (p.bnoRate / 100 + STATE_BNO) + rulesCost(a, p);
     case 'Seattle': // JumpStart (effectively ~1.7% on well-paid staff at a big company), Seattle's B&O 0.427%, rents ~$45
       return a.pay * (1 + 0.017 * hi) + a.sqft * 45 + receipts * (0.00427 + STATE_BNO);
     case 'Redmond': // no B&O on gross receipts, a small per-employee fee, rents ~$42
@@ -69,6 +69,20 @@ export function costPerJob(ctx: Ctx, a: Anchor, where: string): number {
     default: // out of state: cheaper pay and space, no Washington B&O, but hiring and keeping people is harder (+15% of pay)
       return a.pay * 0.88 + a.pay * 0.15 + a.sqft * 35;
   }
+}
+
+/**
+ * What the city's other rules cost a company per employee, $ a year: a pay cap
+ * below what it pays means it can't hire or keep the people it needs (counted
+ * at twice the gap), and one-party rule, a state press, exit permits and price
+ * controls are risks it prices in (software companies mind censorship most).
+ */
+function rulesCost(a: Anchor, p: import('./policy').BellevuePolicy): number {
+  let extra = 0;
+  if (p.payCap < 40) extra += Math.max(0, a.pay - p.payCap * p.minWage * 2080) * 2;
+  const soft = a.sector === 'tech' || a.sector === 'ai' || a.sector === 'games' ? 2 : 1;
+  extra += a.pay * (0.06 * p.elections + 0.05 * p.media * soft + 0.2 * p.exit + 0.03 * p.prices);
+  return extra;
 }
 
 function places(a: Anchor): Place[] {
@@ -79,7 +93,7 @@ function places(a: Anchor): Place[] {
 function shares(ctx: Ctx, a: Anchor): { here: number; alts: Record<string, number>; costs: Record<string, number> } {
   const beta = BETA[a.sector];
   const costs: Record<string, number> = { Bellevue: costPerJob(ctx, a, 'Bellevue') };
-  const u: Record<string, number> = { Bellevue: a.pull - (beta * costs.Bellevue) / a.pay };
+  const u: Record<string, number> = { Bellevue: a.pull - (a.scar ?? 0) - (beta * costs.Bellevue) / a.pay };
   for (const p of places(a)) { costs[p.name] = costPerJob(ctx, a, p.name); u[p.name] = p.pull - (beta * costs[p.name]) / a.pay; }
   const mx = Math.max(...Object.values(u));
   let sum = 0;
@@ -105,8 +119,8 @@ export function fitAnchors(ctx: Ctx): void {
   ctx.s.bv!.policy = run;
 }
 
-/** The business taxes as they are today (for fitting). */
-const TODAYS_TAXES = { bnoRate: 0.1596, bnoSqft: 1.32, payrollTax: 0, headTax: 0 };
+/** The business taxes and rules as they are today (for fitting). */
+const TODAYS_TAXES = { bnoRate: 0.1596, bnoSqft: 1.32, payrollTax: 0, headTax: 0, payCap: 40, elections: 0, media: 0, exit: 0, prices: 0 };
 
 /** Weekly: each company sets its target here and moves toward it. */
 export function anchorsWeekly(ctx: Ctx): void {
@@ -114,7 +128,7 @@ export function anchorsWeekly(ctx: Ctx): void {
   const dt = 7 / bv.daysPerYear; // years
   for (const a of bv.anchors) {
     const f = ctx.fById.get(a.firm);
-    if (!f || f.closed) continue;
+    if (!f || f.closed || a.public || a.leaving) continue;
     const pool = (a.pool ?? a.jobs) * Math.pow(1 + a.growth, dt);
     a.pool = pool;
     const sh = shares(ctx, a);
@@ -140,6 +154,33 @@ export function anchorsWeekly(ctx: Ctx): void {
     }
     staffTo(ctx, a, f, sh.alts);
   }
+}
+
+/**
+ * Daily, when the city would take its offices (or its staff can't cross the
+ * city line): the company moves its Bellevue jobs out fast, a share a day.
+ */
+export function leaveFast(ctx: Ctx, a: Anchor, share: number, why: 'takeover' | 'borders'): void {
+  const f = ctx.fById.get(a.firm);
+  if (!f || f.closed || a.public || a.jobs <= 0) return;
+  const sh = shares(ctx, a);
+  const lost = Math.min(a.jobs, Math.max(60, a.jobs * share));
+  const alts = { ...sh.alts };
+  if (why === 'borders') { for (const k of Object.keys(alts)) if (k !== 'out of state') alts[k] *= 0.3; }
+  const total = Object.values(alts).reduce((s, x) => s + x, 0) || 1;
+  for (const [k, v] of Object.entries(alts)) a.moved[k] = (a.moved[k] ?? 0) + (lost * v) / total;
+  const where = Object.entries(alts).sort((x, y) => y[1] - x[1])[0]?.[0] ?? 'Seattle';
+  if (!a.leaving) {
+    a.leaving = true;
+    log(ctx, 'business', why === 'takeover'
+      ? `${a.name} is moving all ${Math.round(a.jobs / 10) * 10} of its Bellevue jobs out of the city, mostly to ${where}, rather than have the city take over its offices.`
+      : `${a.name} is moving its ${Math.round(a.jobs / 10) * 10} Bellevue jobs out: with the borders closed its staff can't get to work.`, { firm: f.id });
+  }
+  a.jobs = Math.max(0, a.jobs - lost);
+  a.target = a.jobs;
+  a.pool = Math.max(a.jobs, (a.pool ?? a.jobs));
+  if (a.jobs <= 0) log(ctx, 'business', `${a.name} has left Bellevue.`, { firm: f.id });
+  staffTo(ctx, a, f, alts);
 }
 
 /** Bring the company's people here in line with its headcount (hiring, or moving and laying off). */

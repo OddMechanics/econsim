@@ -84,7 +84,24 @@ export function markNameUsed(name: string): void {
 
 /** Name businesses from real ones while a Bellevue world is loaded (and not otherwise). */
 export function useBellevueNames(s: SimState | null): void {
-  if (!s) { nameSource.pick = undefined; return; }
+  if (!s) { nameSource.pick = undefined; nameSource.person = undefined; return; }
   used = new Set(s.firms.filter((f) => !f.closed).map((f) => f.name));
   nameSource.pick = bellevueFirmName;
+  nameSource.person = personLabel;
+  for (const p of s.people) p.name = personLabel(p.id, !!p.commuter);
+}
+
+/**
+ * Bellevue's people have no made-up names: real places, anonymous people.
+ * The space is a no-break space, so code that takes a "first name" (the part
+ * before the first space) keeps the whole label.
+ */
+export function personLabel(id: number, commuter: boolean): string {
+  return `${commuter ? 'Commuter' : 'Resident'}\u00a0#${id}`;
+}
+
+/** Keep the label in step when a resident starts commuting in from outside (or the other way). */
+export function relabel(p: { id: number; name: string; commuter?: unknown }): void {
+  const want = personLabel(p.id, !!p.commuter);
+  if (p.name !== want) p.name = want;
 }

@@ -25,6 +25,8 @@ import { buildingValue } from '../government';
 import { BUILDINGS } from '../goods';
 import type { Firm } from '../types';
 import { BV, toReal } from './setup';
+import { systemOf } from './system';
+import { postJob } from '../jobs';
 
 /** Real general-fund revenue, $ a year, 2025–26. */
 const REAL = { sales: 116e6, property: 116e6, bno: 95e6, utility: 41e6, other: 62e6 };
@@ -120,22 +122,34 @@ export function fiscalDaily(ctx: Ctx): void {
     'income tax': m.income,
     'fees, grants and other': REAL.other * (0.5 + 0.5 * (b.utility / Math.max(1, (fz.base as Record<string, number> | undefined)?.utility ?? b.utility))),
   };
+  // the city's own businesses and homes: surplus paid in, rents collected
+  const sys = systemOf(ctx);
+  if (sys.today.profit > 0) rev['city businesses'] = toReal(sys.today.profit) * 365;
+  // (what's left of the rents after upkeep, repairs and the housing office's staff: about 30%)
+  if (sys.today.rents > 0) rev['city rents'] = toReal(sys.today.rents) * 365 * 0.3;
   const revenue = Object.values(rev).reduce((s, x) => s + x, 0);
 
   // what the city plans to spend: today's budget, adjusted for the policy's police and human services
   const residentsNow = ctx.s.people.filter((q) => !q.commuter).length * BV.scale;
   const police = (p.policePer1000 / 1.3) * 0.32 * BUDGET * (residentsNow / BV.residents);
   const human = p.humanServices * 0.04 * BUDGET;
-  const plan = BUDGET * 0.64 + police + human;
+  const services0 = BUDGET * 0.64 + police + human;
+  // what the city can't cut (already paid): subsidies to its businesses and the guaranteed jobs
+  const fixed = toReal(sys.today.subsidy + sys.today.guarantee) * 365;
+  const plan = services0 + fixed;
   // the city manager keeps it balanced: spend the plan while the reserve allows, cut to revenue when it doesn't
-  const floor = plan / 6;
+  const floor = services0 / 6;
   let spending = plan;
-  if (fz.reserves < floor) spending = Math.min(plan, revenue + Math.max(0, fz.reserves - floor * 0.5) / 2);
-  const services = spending / plan;
+  if (fz.reserves < floor) spending = Math.max(fixed, Math.min(plan, revenue + Math.max(0, fz.reserves - floor * 0.5) / 2));
+  const services = Math.max(0, (spending - fixed) / services0);
+  // compensation for what the city took over comes straight out of the reserves
+  const comp = toReal(sys.today.compensation);
+  fz.reserves -= comp;
+  fz.month.spending = (fz.month.spending ?? 0) + comp;
   fz.reserves += (revenue - spending) / 365;
-  if (fz.reserves > plan / 3) {
+  if (fz.reserves > services0 / 3) {
     // a reserve over four months: the rest goes back to taxpayers as a smaller levy (not modelled further)
-    fz.reserves = plan / 3;
+    fz.reserves = services0 / 3;
   }
   const prevServices = fz.services ?? 1;
   fz.services = services;
@@ -194,7 +208,23 @@ function staffCity(ctx: Ctx, services: number, residents: number): void {
   const p = ctx.s.bv!.policy;
   const gov = ctx.fById.get(g.firm) as Firm | undefined;
   g.policy.police = Math.max(0, Math.round((p.policePer1000 * residents) / 1000 / BV.scale * Math.min(1, services)));
-  g.policy.clerks = Math.max(4, Math.round(18 * services));
+  const base = Math.max(4, Math.round(18 * services));
+  g.policy.clerks = base;
+  // guaranteed jobs: the city hires residents out of work as clerks, cleaners and crews
+  if (p.jobGuarantee > 0 && gov) {
+    const have = ctx.s.contracts.filter((c) => c.firm === gov.id && c.role === 'civil').length;
+    let looking = 0;
+    for (const q of ctx.s.people) if (!q.commuter && q.job < 0 && !q.outsideJob && !q.firms.length && q.home >= 0) looking++;
+    const extra = Math.round(looking * (p.jobGuarantee >= 2 ? 1 : 0.5));
+    // a city that can't pay its staff can't keep its promise either
+    g.policy.clerks = Math.max(base, Math.round(Math.min(have + extra, base + 800) * Math.min(1, services + 0.3)));
+    // hire in bulk at a basic living wage (the regular staffing posts one opening at a time)
+    if (have < g.policy.clerks && ctx.bById.get(g.seat)) postJob(ctx, gov, g.seat, 'civil', Math.max(g.policy.minWage * 1.15, 1), g.policy.clerks - have);
+    let payroll = 0;
+    for (const c of ctx.s.contracts) if (c.firm === gov.id && c.role === 'civil') payroll += c.wage;
+    const sys = systemOf(ctx);
+    sys.today.guarantee = Math.max(0, payroll * (1 - base / Math.max(1, have))) * (BV.workDays / 365);
+  }
   g.policy.roadCrew = services > 0.9 ? 3 : services > 0.75 ? 2 : 1;
   g.policy.welfare = 2 * p.humanServices * services;
   g.policy.minWage = (p.minWage * 8) / BV.dollars;
