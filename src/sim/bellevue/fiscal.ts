@@ -218,6 +218,11 @@ function staffCity(ctx: Ctx, services: number, residents: number): void {
     const extra = Math.round(looking * (p.jobGuarantee >= 2 ? 1 : 0.5));
     // a city that can't pay its staff can't keep its promise either
     g.policy.clerks = Math.max(base, Math.round(Math.min(have + extra, base + 800) * Math.min(1, services + 0.3)));
+    const d = (ctx.s.data ??= {});
+    if (services < 0.7 && have > g.policy.clerks && !d.bvGuarShort) {
+      d.bvGuarShort = 1;
+      log(ctx, 'law', `The city can't pay for its job guarantee: ${(have * BV.scale).toLocaleString('en-US')} people on city jobs cost more than the budget brings in, so services are cut and guaranteed workers are being let go.`);
+    } else if (services > 0.9 && d.bvGuarShort) d.bvGuarShort = 0;
     // hire in bulk at a basic living wage (the regular staffing posts one opening at a time)
     if (have < g.policy.clerks && ctx.bById.get(g.seat)) postJob(ctx, gov, g.seat, 'civil', Math.max(g.policy.minWage * 1.15, 1), g.policy.clerks - have);
     let payroll = 0;

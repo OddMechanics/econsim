@@ -44,9 +44,16 @@ if (days) {
     const r = s.people.filter((p) => !p.commuter);
     const h = s.bv!.history[s.bv!.history.length - 1];
     if (h && (d % 5 === 4 || days <= 10)) console.log('   snap', JSON.stringify({ res: h.residents, com: h.commuters, jobs: h.jobs, unemp: +h.unemployment.toFixed(3), inc: Math.round(h.medianIncome), pov: +h.poverty.toFixed(3), rent: Math.round(h.medianRent), home: +h.homeValue.toFixed(1), offVac: +h.officeVacancy.toFixed(2), shopVac: +h.shopVacancy.toFixed(2), rev: Object.fromEntries(Object.entries(h.revenue).map(([k, v]) => [k, Math.round(v / 1e6)])), spend: Math.round(h.spending / 1e6), resv: Math.round(h.reserves / 1e6), biz: h.businesses, regime: h.regime, pub: +(h.publicJobs ?? 0).toFixed(2), trapped: Math.round(h.trapped ?? 0), short: +(h.shortages ?? 0).toFixed(2), homeless: h.homeless }));
+    if (s.bv!.policy.jobGuarantee && (d % 5 === 4 || days <= 10)) {
+      const g = s.polities[0];
+      const civil = s.contracts.filter((c) => c.firm === g.firm && c.role === 'civil').length;
+      const posts = s.postings.filter((q) => q.firm === g.firm).map((q) => `${q.role} ${q.openings ?? 1} open, ${q.applicants.length} applied, wage ${q.wage.toFixed(1)}`);
+      const looking = r.filter((p) => p.job < 0 && !p.outsideJob && !p.firms.length);
+      console.log(`   city jobs: clerks ${civil}/${g.policy.clerks}; ${posts.join('; ') || 'no postings'}; looking ${looking.length} (homeless ${looking.filter((p) => p.home < 0).length}, hourly ask ${(looking.reduce((t, p) => t + p.hourly, 0) / Math.max(1, looking.length)).toFixed(2)})`);
+    }
     if (d % 5 === 4 || days <= 10) console.log(`day ${d + 1} ${((Date.now() - t) / 1000).toFixed(1)}s  people ${s.people.length} res ${r.length} jobs ${s.contracts.length} firms ${s.firms.filter((f) => !f.closed).length} homeless ${count((p) => p.home < 0, r)} deaths ${s.counters.deaths}`);
   }
 }
 if (days) console.log('anchors', s.bv!.anchors.map((a) => `${a.name} ${Math.round(a.jobs)} (target ${Math.round(a.target)}, moved ${JSON.stringify(Object.fromEntries(Object.entries(a.moved).map(([k, v]) => [k, Math.round(v)])))})`).join('\n'));
-for (const l of s.log.filter((l) => /moving|adding|cutting|balanced|moved to|took over|is now|left Bellevue|pay cap|borders|returned|handed/.test(l.text)).slice(-40)) console.log('  log', Math.round(l.t / 1440), l.text);
+for (const l of s.log.filter((l) => /moving|adding|cutting|balanced|moved to|took over|is now|left Bellevue|pay cap|borders|returned|handed|guarantee|refused leave/.test(l.text)).slice(-40)) console.log('  log', Math.round(l.t / 1440), l.text);
 if (days) console.log('dead', JSON.stringify(s.dead.map((d) => [d.name, d.cause, Math.round(d.died / 1440)])));

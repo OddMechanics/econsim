@@ -128,15 +128,24 @@ function residentsMove(ctx: Ctx): void {
   const sys = systemOf(ctx), regime = classify(p0);
   const services = (bv.fiscal as { services?: number }).services ?? 1;
   const residents = s.people.filter((p) => !p.commuter);
+  // people who wanted to leave and were refused: still here, still wanting out
+  const here = new Set(residents.map((p) => p.id));
+  const waiting = new Set((sys.wantOut ?? []).filter((id) => here.has(id)));
+  let flood = 0;
   for (const p of residents) {
     const income = annualIncome(ctx, p);
-    // how much more it costs them to live here than next door: the city income tax, worse services
-    const extra = (income * p0.cityIncomeTax) / 100 + (services < 0.95 ? (0.95 - services) * 40_000 : 0) + (sys.cut[p.id] ?? 0) * 0.5;
+    // how much more it costs them to live here than next door: the city income tax, worse services, a pay cut
+    const tax = (income * p0.cityIncomeTax) / 100;
+    const extra = tax + (services < 0.95 ? (0.95 - services) * 40_000 : 0) + (sys.cut[p.id] ?? 0) * 0.5;
     // and how much they mind the city's politics (one party, a state press, being told where to live)
     const push = (1 + extra / 4000) * (1 + 2.5 * regime.auth);
-    if (!ctx.rng.chance(perDay * push)) continue;
+    // once the door opens, those who waited go first (with permits, a few are let out each day)
+    const pent = waiting.has(p.id) && ctx.rng.chance(p0.exit === 0 ? 0.3 : p0.exit === 1 ? 0.05 : 0);
+    if (!pent && !ctx.rng.chance(perDay * push)) continue;
     // with exit permits most are refused; with closed borders all are
-    if (p0.exit >= 2 || (p0.exit === 1 && ctx.rng.chance(0.7))) { sys.trapped++; continue; }
+    if (!pent && (p0.exit >= 2 || (p0.exit === 1 && ctx.rng.chance(0.7)))) { waiting.add(p.id); continue; }
+    waiting.delete(p.id);
+    if (pent) flood++;
     if (p.job >= 0) {
       // keep the Bellevue job, live in Kirkland or Redmond and drive in
       const city = pickCity(ctx);
@@ -144,11 +153,13 @@ function residentsMove(ctx: Ctx): void {
       p.commuter = { gate: gateFor(ctx, city), from: city };
       p.outsideJob = undefined;
       relabel(p);
-      if (extra > 2000) log(ctx, 'arrival', `${p.name} moved to ${city} (the city income tax would cost them $${Math.round(extra).toLocaleString('en-US')} a year) and now commutes in.`, { who: p.id });
+      if (tax > 2000) log(ctx, 'arrival', `${p.name} moved to ${city} (the city income tax would cost them $${Math.round(tax).toLocaleString('en-US')} a year) and now commutes in.`, { who: p.id });
     } else {
       bvHooks.remove(p);
     }
   }
+  sys.wantOut = [...waiting];
+  if (flood >= 5) log(ctx, 'arrival', `About ${(flood * BV.scale).toLocaleString('en-US')} residents who had been refused leave moved away today.`);
   // newcomers into empty homes they can afford
   const vacant: { b: Building; i: number }[] = [];
   let units = 0;
@@ -248,10 +259,9 @@ export function snapshot(ctx: Ctx): void {
     crime: ((g?.data?.crimes ?? 0) * BV.scale * 1000) / Math.max(1, res.length * BV.scale) * (bv.daysPerYear / 7),
     regime: classify(bv.policy).label,
     publicJobs: s.contracts.length ? s.contracts.filter((c) => { const f = ctx.fById.get(c.firm); return !!f && (f.gov !== undefined || ctx.govOfFirm.has(f.id)); }).length / s.contracts.length : 0,
-    trapped: (systemOf(ctx).trapped * BV.scale * bv.daysPerYear) / 2,
+    trapped: (systemOf(ctx).wantOut ?? []).length * BV.scale,
     shortages: shortages(ctx),
   };
-  systemOf(ctx).trapped = 0;
   bv.history.push(snap);
   fz.month = {};
   void officeRent;

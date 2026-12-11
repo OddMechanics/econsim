@@ -94,8 +94,8 @@ export class BellevueReport {
       (h) => [{ name: 'Homeless', color: COLORS[1], values: h.map((s) => s.homeless) }]);
     add('Jobs at city-run businesses', 'Share of jobs in Bellevue at businesses the city owns (its offices, utilities and the businesses it has taken over).', { kind: 'area', fmt: percent },
       (h) => [{ name: 'City-run', color: COLORS[2], values: h.map((s) => s.publicJobs ?? 0) }]);
-    add("Wanted to leave but couldn't", 'Real people a year who tried to move away and were refused (exit permits or closed borders).', { kind: 'area', fmt: compact },
-      (h) => [{ name: 'Refused', color: COLORS[1], values: h.map((s) => s.trapped ?? 0) }]);
+    add("Want to leave but can't", 'Residents who tried to move away and were refused (exit permits or closed borders), still waiting. When the borders open, most of them go.', { kind: 'area', fmt: compact },
+      (h) => [{ name: 'Waiting to leave', color: COLORS[1], values: h.map((s) => s.trapped ?? 0) }]);
   }
 
   /** Redraw when there's a new snapshot (and the window is open). */

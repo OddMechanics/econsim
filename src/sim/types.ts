@@ -1328,7 +1328,7 @@ export interface BvSnapshot {
   regime?: string;
   /** Share of jobs at businesses the city owns. */
   publicJobs?: number;
-  /** Real people a year who wanted to leave but weren't allowed to. */
+  /** Residents (real people) who want to leave but haven't been allowed to. */
   trapped?: number;
   /** Shops and restaurants with empty shelves (share). */
   shortages?: number;
@@ -1369,8 +1369,8 @@ export interface BvSystem {
   today: { profit: number; subsidy: number; rents: number; compensation: number; guarantee: number };
   /** Pay cut by the pay cap, real $ a year, by person. */
   cut: Record<number, number>;
-  /** People who wanted to leave this month but couldn't (sim people). */
-  trapped: number;
+  /** Residents who tried to leave and were refused, still waiting (ids). */
+  wantOut?: number[];
   /** Ordinal for state-run businesses' names ("State Store No. 4"). */
   nextNo: Record<string, number>;
 }

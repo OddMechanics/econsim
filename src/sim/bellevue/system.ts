@@ -58,7 +58,7 @@ rules.founding = (ctx) => !ctx.s.bv || ctx.s.bv.policy.ownership < 4;
 
 export function systemOf(ctx: Ctx): BvSystem {
   const bv = ctx.s.bv!;
-  return (bv.system ??= { regime: '', seized: [], homes: [], today: { profit: 0, subsidy: 0, rents: 0, compensation: 0, guarantee: 0 }, cut: {}, trapped: 0, nextNo: {} });
+  return (bv.system ??= { regime: '', seized: [], homes: [], today: { profit: 0, subsidy: 0, rents: 0, compensation: 0, guarantee: 0 }, cut: {}, wantOut: [], nextNo: {} });
 }
 
 export function systemDaily(ctx: Ctx): void {
