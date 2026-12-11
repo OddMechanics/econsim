@@ -6,6 +6,7 @@ import { MAP, MAP_GENERATED } from '../config';
 import { refreshTerritoryCols } from '../government';
 import type { RoadEdge, RoadKind, RoadNode, SimState, TileKind, World } from '../types';
 import { bellevueMap, type BellevueMap, type RealRoad } from './map';
+import { TODAY, type BellevuePolicy } from './policy';
 
 /** Point the map-wide constants at this world's map (a generated world or a real place). */
 export function applyWorldMode(s: SimState): void {
@@ -15,6 +16,12 @@ export function applyWorldMode(s: SimState): void {
   } else {
     MAP.min = MAP_GENERATED.min;
     MAP.max = MAP_GENERATED.max;
+  }
+  if (s.bv) {
+    // a city saved before a rule existed gets today's value for it (and its old "0 = no rent cap" means no cap)
+    const old = s.bv.policy as Partial<BellevuePolicy>;
+    if (old.payCap === undefined && old.rentCapPct === 0) old.rentCapPct = 30;
+    s.bv.policy = { ...TODAY, ...old };
   }
   useBellevueNames(s.world.mode === 'bellevue' ? s : null);
   refreshTerritoryCols();
