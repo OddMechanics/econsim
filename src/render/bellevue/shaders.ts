@@ -7,7 +7,7 @@
 
 import { Color3, Constants, Effect, RawTexture, Scene, ShaderMaterial, Texture, Vector2, Vector3 } from '@babylonjs/core';
 
-const COMMON = /* glsl */ `
+export const LIGHT_GLSL = /* glsl */ `
 uniform vec3 uCam;
 uniform vec3 uSunDir;
 uniform vec3 uSunCol;
@@ -34,22 +34,35 @@ uniform mat4 viewProjection;
 uniform vec3 uCam;
 uniform sampler2D uHide;
 uniform vec2 uHideSize;
+uniform sampler2D uState;
+uniform vec2 uStateSize;
 bool hidden(float id) {
   if (id < 0.0) return false;
   vec2 uv = vec2((mod(id, uHideSize.x) + 0.5) / uHideSize.x, (floor(id / uHideSize.x) + 0.5) / uHideSize.y);
   return texture2D(uHide, uv).r > 0.5;
+}
+vec4 stateTexel(float k) {
+  vec2 uv = vec2((mod(k, uStateSize.x) + 0.5) / uStateSize.x, (floor(k / uStateSize.x) + 0.5) / uStateSize.y);
+  return texture2D(uState, uv);
 }
 varying vec3 vPos;
 varying vec3 vRel;
 varying vec4 vCol;
 varying vec4 vInfo;
 varying vec4 vLook;
+varying vec4 vState;
+varying vec4 vOver;
 void main() {
   vPos = position;
   vRel = position - uCam; // small near the camera: precise screen-space derivatives
   vCol = color;
   vInfo = info;
   vLook = look;
+  // this month's state of the building (rid: its real index; -(index + 2): a part never hidden; -1: none)
+  float bi = rid >= 0.0 ? rid : rid < -1.5 ? -rid - 2.0 : -1.0;
+  vState = vec4(0.0);
+  vOver = vec4(0.0);
+  if (bi >= 0.0) { vState = stateTexel(bi * 2.0); vOver = stateTexel(bi * 2.0 + 1.0); }
   // drawn in detail by the classic renderer right now: collapsed (no triangles)
   gl_Position = hidden(rid) ? vec4(2.0, 2.0, 2.0, 1.0) : viewProjection * vec4(position, 1.0);
 }
@@ -71,9 +84,16 @@ varying vec3 vRel;
 varying vec4 vCol;
 varying vec4 vInfo;
 varying vec4 vLook;
+varying vec4 vState;
+varying vec4 vOver;
 uniform float uResLit;
 uniform float uOffLit;
-${COMMON}
+${LIGHT_GLSL}
+// a map overlay: the building in the overlay's colour (lit like the rest, a little glow at night)
+vec3 overlaid(vec3 col, vec3 light) {
+  if (vOver.a < 0.5) return col;
+  return mix(col, vOver.rgb * (light * 0.8 + 0.22) + vOver.rgb * 0.35 * uNight, 0.78);
+}
 float hash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
@@ -97,6 +117,13 @@ void main() {
   vec3 wall = vCol.rgb;
   vec3 light = uSunCol * max(dot(n, -uSunDir), 0.0) + mix(uGround, uSky, 0.64 + 0.36 * dot(n, uHemiDir));
   bool isWall = abs(n.y) < 0.4;
+  // this month's state: lit windows (else the type's default), upkeep, standing empty
+  float has = step(0.5, vState.a);
+  float worn = has * (1.0 - vState.y);
+  float empty = has * step(0.5, vState.z);
+  float litShare = has > 0.5 ? vState.x : vCol.a;
+  // run down: duller, greyer, dirtier
+  wall = mix(wall, vec3(dot(wall, vec3(0.3, 0.59, 0.11))) * vec3(0.95, 0.9, 0.8), worn * 0.6) * (1.0 - 0.2 * worn);
   float y = vPos.y;
   float bay = vLook.x, fh = vLook.y, top = vLook.z;
   vec3 col;
@@ -108,13 +135,13 @@ void main() {
       if (crown > 0.5 && y > top + 0.25 && y < top + 0.75) {
         // a light strip around the top: a pale band by day, glowing at night
         vec3 lc = seed < 0.55 ? vec3(0.95, 0.97, 1.0) : seed < 0.8 ? vec3(1.0, 0.85, 0.6) : hsl(fract(seed * 7.3), 0.7, 0.62);
-        col = mix(c, lc, 0.5) * light + lc * uNight * 1.3;
-        gl_FragColor = vec4(fogged(col, vPos), 1.0);
+        col = mix(c, lc, 0.5) * light + lc * uNight * 1.3 * (1.0 - empty);
+        gl_FragColor = vec4(fogged(overlaid(col, light), vPos), 1.0);
         return;
       }
     }
     col = c * light;
-    gl_FragColor = vec4(fogged(col, vPos), 1.0);
+    gl_FragColor = vec4(fogged(overlaid(col, light), vPos), 1.0);
     return;
   }
   // which floor, which bay
@@ -205,15 +232,24 @@ void main() {
   } else {
     // shop fronts: a glazed ground floor under a sign band in the brand's colour
     vec3 brand = hsl(fract(seed * 13.17), 0.62, 0.48), gc = vec3(0.79, 0.82, 0.85);
+    if (empty > 0.5) { brand = mix(vec3(0.86, 0.85, 0.82), vec3(0.78, 0.16, 0.17), 0.22); gc = vec3(0.76, 0.71, 0.6); }
     float gY = step(0.08, f.y) * step(f.y, 0.72), band = step(0.76, f.y) * step(f.y, 0.95);
     win = gY * step(0.06, f.x) * step(f.x, 0.94);
     tex = mix(mix(wall, gc, win), brand, band);
     texRow = mix(mix(wall, wall * 0.12 + gc * 0.88, gY), brand, band);
     winRow = gY * 0.88;
     avg = wall * 0.53 + gc * 0.28 + brand * 0.19;
-    area = 0.28; p = 0.75; glassy = 1.0; absCol = true;
+    area = 0.28; p = 0.75 * (1.0 - empty); glassy = 1.0 - 0.8 * empty; absCol = true;
   }
   vec3 pat = mix(avg, mix(texRow, tex, ax), ay);
+  if (worn > 0.05) {
+    // grime down from the sills (per bay, faded to an average with distance), and at the worst boarded-up windows
+    float streak = 0.1 + 0.32 * hash(vec2(cell.x, seed * 53.0)) * (1.0 - f.y);
+    pat *= 1.0 - worn * mix(0.12, streak, ax * ay);
+    float board = step(hash(cell + vec2(seed * 19.0, 7.0)), (worn - 0.5) * 0.9) * win * ax * ay;
+    pat = mix(pat, vec3(0.62, 0.5, 0.36) / max(wall, vec3(0.2)), board * (absCol ? 0.0 : 1.0));
+    win *= 1.0 - board;
+  }
   vec3 base = absCol ? pat : wall * pat;
   col = base * light;
   float w = mix(area, mix(winRow, win, ax), ay);
@@ -229,12 +265,12 @@ void main() {
   }
   // lit windows at night: how many by the occupancy (color.a) and the hour; a floor's worth or a soft wash from afar
   // (from afar a dimmer wash than the windows' true average: sparse lit windows read as points of light, not paint)
-  float share = clamp(vCol.a * hourK * 1.5, 0.0, 1.0);
+  float share = clamp(litShare * hourK * 1.5, 0.0, 1.0);
   float prob = clamp(p * share * 1.3 * (0.65 + 0.7 * fract(seed * 7.77)), 0.0, 0.92);
   float on = step(hash(cell + vec2(seed * 137.0, seed * 71.0)), prob) * (0.65 + 0.35 * hash(cell + 3.1));
   float lit = mix(prob * area * 0.42, mix(prob * winRow * 0.6, on * win * 0.85, ax), ay);
   col += lc * lit * uNight * 1.15;
-  gl_FragColor = vec4(fogged(col, vPos), 1.0);
+  gl_FragColor = vec4(fogged(overlaid(col, light), vPos), 1.0);
 }
 `;
 
@@ -283,7 +319,7 @@ varying vec3 vPos;
 varying vec4 vCol;
 varying vec4 vMark;
 varying float vHalf;
-${COMMON}
+${LIGHT_GLSL}
 // share of the pixel's footprint [x - fw/2, x + fw/2] on the line [c - w, c + w]
 float line(float x, float c, float w, float fw) {
   return clamp((min(x + 0.5 * fw, c + w) - max(x - 0.5 * fw, c - w)) / fw, 0.0, 1.0);
@@ -336,13 +372,13 @@ void main() {
 }
 `;
 
-const LIGHT_UNIFORMS = ['uCam', 'uSunDir', 'uSunCol', 'uSky', 'uGround', 'uHemiDir', 'uFogColor', 'uFogDensity', 'uNight'];
+export const LIGHT_UNIFORMS = ['uCam', 'uSunDir', 'uSunCol', 'uSky', 'uGround', 'uHemiDir', 'uFogColor', 'uFogDensity', 'uNight'];
 
 export function buildingMaterial(scene: Scene): ShaderMaterial {
   const m = new ShaderMaterial('bvBuildingMat', scene, { vertex: 'bvBuilding', fragment: 'bvBuilding' }, {
     attributes: ['position', 'color', 'info', 'look', 'rid'],
-    uniforms: ['viewProjection', 'uResLit', 'uOffLit', 'uHideSize', ...LIGHT_UNIFORMS],
-    samplers: ['uHide'],
+    uniforms: ['viewProjection', 'uResLit', 'uOffLit', 'uHideSize', 'uStateSize', ...LIGHT_UNIFORMS],
+    samplers: ['uHide', 'uState'],
   });
   m.backFaceCulling = false; // normals come from the screen-space derivatives, facing the camera
   m.setFloat('uResLit', 1);
@@ -429,6 +465,61 @@ export class HideMask {
   bind(m: ShaderMaterial): void {
     m.setTexture('uHide', this.tex);
     m.setVector2('uHideSize', new Vector2(this.W, this.H));
+  }
+
+  dispose(): void { this.tex.dispose(); }
+}
+
+/**
+ * Each real building's state this month, for the building shader (by the vertex attribute `rid`): two RGBA
+ * texels per building. The first: lit windows at night (0..1), upkeep (1 well kept), standing empty, and
+ * whether it's set at all (else the type's defaults); the second: a map overlay's colour, alpha = shown.
+ */
+export class BuildingStates {
+  private readonly W = 1024;
+  private readonly H: number;
+  private readonly data: Uint8Array;
+  private readonly tex: RawTexture;
+  private dirty = false;
+
+  constructor(scene: Scene, n: number) {
+    this.H = Math.max(1, Math.ceil((n * 2) / this.W));
+    this.data = new Uint8Array(this.W * this.H * 4);
+    this.tex = new RawTexture(this.data, this.W, this.H, Constants.TEXTUREFORMAT_RGBA, scene, false, false, Texture.NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_UNSIGNED_BYTE);
+    this.tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+    this.tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+  }
+
+  set(i: number, lit: number, condition: number, empty: boolean): void {
+    const o = i * 8;
+    if (o < 0 || o + 8 > this.data.length) return;
+    const d = this.data;
+    const a = Math.round(Math.max(0, Math.min(1, lit)) * 255), b = Math.round(Math.max(0, Math.min(1, condition)) * 255), c = empty ? 255 : 0;
+    if (d[o] === a && d[o + 1] === b && d[o + 2] === c && d[o + 3] === 255) return;
+    d[o] = a; d[o + 1] = b; d[o + 2] = c; d[o + 3] = 255;
+    this.dirty = true;
+  }
+
+  overlay(i: number, rgb: readonly [number, number, number] | null): void {
+    const o = i * 8 + 4;
+    if (o < 0 || o + 4 > this.data.length) return;
+    const d = this.data;
+    const r = rgb ? Math.round(rgb[0] * 255) : 0, g = rgb ? Math.round(rgb[1] * 255) : 0, b = rgb ? Math.round(rgb[2] * 255) : 0, a = rgb ? 255 : 0;
+    if (d[o] === r && d[o + 1] === g && d[o + 2] === b && d[o + 3] === a) return;
+    d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = a;
+    this.dirty = true;
+  }
+
+  /** Upload the changes (once a frame, before drawing). */
+  flush(): void {
+    if (!this.dirty) return;
+    this.dirty = false;
+    this.tex.update(this.data);
+  }
+
+  bind(m: ShaderMaterial): void {
+    m.setTexture('uState', this.tex);
+    m.setVector2('uStateSize', new Vector2(this.W, this.H));
   }
 
   dispose(): void { this.tex.dispose(); }

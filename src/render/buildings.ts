@@ -1855,7 +1855,7 @@ export class BuildingRenderer {
       const ex = e.extra;
       ex.units = e.units.length ? unitsKey(e.units) : 0;
       ex.level = cut && isTowerKind(b.kind) ? cutLevel : -1;
-      ex.occ = occupancy(b);
+      ex.occ = look.occupancy !== undefined ? Math.round(Math.max(0, Math.min(1, look.occupancy)) * 10) : occupancy(b);
       if (cp) {
         const dx = b.x - cp.x, dy = look.ground + Math.min(b.floors * 1.6, 16) - cp.y, dz = b.y - cp.z;
         e.dist = Math.max(0, Math.sqrt(dx * dx + dy * dy + dz * dz) - Math.max(b.w, b.d) * 0.5);
@@ -2202,6 +2202,7 @@ export class BuildingRenderer {
     c.units = e.units;
     c.cutLevel = cut && towerKind ? e.extra.level : -1;
     c.litRes = e.extra.occ / 10;
+    if (look.occupancy !== undefined) { c.litOff = Math.min(c.litOff, e.extra.occ / 10); c.litInd = Math.min(c.litInd, e.extra.occ / 20); }
     // on unleveled countryside ground: bend the building to meet it (settle.ts). Its yard is drawn
     // symmetric around the building, so keep it to the depth in front of it (inside the real lot)
     if (look.settle && (look.lotZ ?? 0) < 0) c.ld = Math.max(b.d + 1, Math.min(c.ld, 2 * (c.ld / 2 + look.lotZ!)));

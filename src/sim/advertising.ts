@@ -254,6 +254,33 @@ export function seedStreetAds(ctx: Ctx, owners: Firm[], per: number): void {
   }
 }
 
+/** Businesses that buy street ads: open ones that sell to people, and the big employers (hiring). */
+export function adBuyers(ctx: Ctx): Firm[] {
+  return ctx.s.firms.filter((f) => !f.closed && f.sites.length && (consumerFacing(f) || !!f.anchor));
+}
+
+/**
+ * For a world without individual decisions (the Bellevue city model): ad spaces whose rental ran out are freed,
+ * and about `share` of the free ones (that `ok` allows) are taken by `buyers` until `until`.
+ */
+export function rentSpaces(ctx: Ctx, share: number, until: number, buyers: Firm[], ok: (a: AdPlacement) => boolean = () => true): void {
+  for (const a of ctx.s.ads) {
+    if (a.owner === undefined || a.sponsor < 0 || a.expires > ctx.s.tick) continue;
+    a.sponsor = -1; a.headline = ''; a.tagline = ''; a.expires = NEVER;
+  }
+  if (!buyers.length) return;
+  for (const a of ctx.s.ads) {
+    if (a.owner === undefined || a.sponsor >= 0 || !ok(a) || !ctx.rng.chance(share)) continue;
+    const f = buyers[Math.floor(ctx.rng.next() * buyers.length)];
+    a.sponsor = f.id;
+    a.headline = f.name;
+    a.tagline = adHeadline(ctx, f);
+    a.hue = f.hue;
+    a.topic = 'product';
+    a.expires = until;
+  }
+}
+
 /** The rent an ad company asks for a space (per day, rented by the week). */
 export function spaceRent(ctx: Ctx, a: AdPlacement): number {
   const f = ctx.fById.get(a.owner ?? -1);

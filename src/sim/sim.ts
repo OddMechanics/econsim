@@ -1,8 +1,6 @@
 import { COUNTRY, MINUTES_PER_DAY, OUTSIDE, POLITICS, POPULATION, STATS, WAGES } from './config';
 import { dayOf, hourOf, log, makeCtx, minuteOfDay, type Ctx } from './ctx';
 import { decide, decideCommuter, decideCountry, reviewJob } from './ai';
-import { bellevueDaily } from './bellevue/daily';
-import { bvHooks } from './bellevue/hooks';
 import { applyWorldMode } from './bellevue/world';
 import { createBuilding, decayBuildings, gradeLot } from './buildings';
 import { onFinished, sellHooks } from './hooks';
@@ -230,11 +228,7 @@ export class Simulation {
   constructor(public state: SimState) {
     applyWorldMode(state);
     this.ctx = makeCtx(state);
-    if (state.mode === 'bellevue') {
-      // a real place: no countryside to lay out, its ground is as it is
-      bvHooks.remove = (p) => this.remove(p);
-      return;
-    }
+    if (state.mode === 'bellevue') return; // a real place (run by bvapp.ts now, not this class): its ground is as it is
     // cities from before sites were graded: level the ground under every building once
     if (!state.data?.graded) {
       for (const l of state.roads.lots) if (l.building >= 0) gradeLot(this.ctx, l);
@@ -377,7 +371,6 @@ export class Simulation {
     developmentDaily(ctx);
     crowdDaily(ctx);
     appsDaily(ctx);
-    if (s.mode === 'bellevue') bellevueDaily(ctx);
   }
 
   /** People sitting near each other talk now and then (and talk politics, if they care). */

@@ -104,7 +104,8 @@ const DOWNTOWN = { x: 2850, y: 9500, r: 750 };
 
 // ------------------------------------------------------------------ the city
 
-export function createBellevueState(seed: number, policy: BellevuePolicy): SimState {
+export function createBellevueState(seed: number, policy: BellevuePolicy, opts: { people?: boolean } = {}): SimState {
+  const people = opts.people ?? true;
   const m = bellevueMap();
   const zero = () => Object.fromEntries(GOODS.map((g) => [g, 0])) as Record<Good, number>;
   const s: SimState = {
@@ -130,7 +131,7 @@ export function createBellevueState(seed: number, policy: BellevuePolicy): SimSt
   const g = foundCity(ctx, m, policy);
   const build = new Builder(ctx, m);
   build.city(g.firm);
-  populate(ctx, build, policy);
+  populate(ctx, build, policy, people);
   // ads everywhere, as in any city: the ad companies' spaces, most already rented by the city's businesses
   seedStreetAds(ctx, s.firms.filter((f) => f.kind === 'adco'), 40);
   s.log = [];
@@ -425,7 +426,7 @@ function employ(ctx: Ctx, f: Firm, site: Building, role: Role, wage: number, p: 
 
 interface Seat { f: Firm; site: Building; role: Role; wage: number }
 
-function populate(ctx: Ctx, build: Builder, policy: BellevuePolicy): void {
+function populate(ctx: Ctx, build: Builder, policy: BellevuePolicy, withPeople = true): void {
   const s = ctx.s;
   const r = ctx.rng;
   const rentOffice = (u: Building) => ((60 * 1300) / 365 / BV.dollars) * (ctx.lotById.get(u.lot)?.zone === 'core' ? 1 : 0.7); // $60/sq ft/yr, ~1,300 sq ft a floor at this scale
@@ -534,8 +535,10 @@ function populate(ctx: Ctx, build: Builder, policy: BellevuePolicy): void {
     initPrices(f, s.people[0] ?? ({ prices: Object.fromEntries(GOODS.map((g) => [g, { p: OUTSIDE.prices[g] ?? 1 }])), bidSeen: {} } as unknown as Person));
     const n = kind === 'yard' ? 9 : 4;
     for (let i = 0; i < n; i++) seats.push({ f, site: y, role: kind === 'yard' ? (i === 0 ? 'manager' : 'builder') : 'driver', wage: wageFor('builder', 75_000) });
-    createVehicle(ctx, 'truck', f.id, y, f.hue);
+    if (withPeople) createVehicle(ctx, 'truck', f.id, y, f.hue);
   }
+  // the city model (no individual people): the businesses are all it needs
+  if (!withPeople) return;
 
   // --- residents
   const homes = build.homes.flatMap(({ b }) => b.units.map((_, i) => ({ b, i })));

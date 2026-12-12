@@ -21,7 +21,7 @@ import { FLOOR_H } from '../../sim/layout';
 import { P, hx } from '../buildingGeo';
 import { aptLook, officeLook } from '../midrise';
 import type { BellevueGround } from './ground';
-import { buildingMaterial, HideMask, setLight, type SceneLight } from './shaders';
+import { BuildingStates, buildingMaterial, HideMask, setLight, type SceneLight } from './shaders';
 
 const FLOOR = FLOOR_H;
 /** The tower on a wide podium (m along / across the footprint's angle). */
@@ -218,11 +218,15 @@ export class BellevueBuildings {
 
   /** Real buildings drawn in detail by the classic renderer right now (their boxes collapse). */
   readonly hidden: HideMask;
+  /** Each real building's state this month (lit windows, upkeep, empty) and the map overlay's colours. */
+  readonly states: BuildingStates;
 
   constructor(private readonly scene: Scene, private readonly m: BellevueMap, private readonly ground: BellevueGround) {
     this.mat = buildingMaterial(scene);
     this.hidden = new HideMask(scene, m.buildings.length);
     this.hidden.bind(this.mat);
+    this.states = new BuildingStates(scene, m.buildings.length);
+    this.states.bind(this.mat);
     this.build();
   }
 
@@ -243,7 +247,7 @@ export class BellevueBuildings {
       const jit = hash(rb.i, 7) * 0.35;
       if (podium !== undefined && Math.max(rb.w, rb.d) > 50) {
         // a tower on a wide podium (the podium stays when the tower is drawn in detail: see detail.ts)
-        b.cur = -1;
+        b.cur = -(rb.i + 2); // (never hidden, but its state is the building's)
         const pod: Look = { ...L, style: ST.OFF, low: LOW.STONE, wall: rgb('#c8c1b4'), bay: 2.4, rows: podium, parapet: 0.6, pent: false };
         this.building(b, rb.i, rb.x, rb.y, rb.angle, rb.w, rb.d, pod, jit);
         b.cur = rb.i;
@@ -418,6 +422,7 @@ export class BellevueBuildings {
 
   flush(): void {
     this.hidden.flush();
+    this.states.flush();
     for (const ch of this.chunks) {
       if (!ch.dirty) continue;
       ch.dirty = false;
@@ -452,5 +457,6 @@ export class BellevueBuildings {
     this.chunks.length = 0;
     this.mat.dispose();
     this.hidden.dispose();
+    this.states.dispose();
   }
 }

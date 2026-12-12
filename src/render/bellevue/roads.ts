@@ -663,6 +663,14 @@ export class BellevueRoads {
   /** Is map road e drawn on a bridge (or a tunnel / too short to draw)? */
   isBridge(e: number): boolean { return this.edges[e * 7 + 6] >= 0; }
 
+  /** Half the drawn width of map road e (m). */
+  halfWidth(e: number): number { return this.edges[e * 7 + 4]; }
+
+  /** Height of map road e's surface (as drawn) at t along it (0 at a, 1 at b), over (x, y): its bridge deck, or the ground plus its lift. */
+  heightOn(e: number, t: number, x: number, y: number): number {
+    return this.edges[e * 7 + 6] >= 0 ? this.deck(e, t, x, y) : this.ground.groundY(x, y) + LIFT[this.edges[e * 7 + 5]];
+  }
+
   /** The nearest point on a street or arterial (not a freeway) within `maxR` of (x, y), or null. */
   nearestStreet(x: number, y: number, maxR: number): [number, number] | null {
     const E = this.edges, r = Math.ceil(maxR / CELL);

@@ -4,7 +4,7 @@
 // handles picking, the selection, speech bubbles and name tags.
 
 import {
-  ArcRotateCamera, Color3, Color4, DirectionalLight, Engine, GlowLayer, HemisphericLight, LinesMesh, Matrix, Mesh, MeshBuilder,
+  type AbstractMesh, ArcRotateCamera, Color3, Color4, DirectionalLight, Engine, GlowLayer, HemisphericLight, LinesMesh, Matrix, Mesh, MeshBuilder,
   PointerEventTypes, Scene, ShadowGenerator, StandardMaterial, Vector3, VertexData,
 } from '@babylonjs/core';
 import { POLITICS } from '../sim/config';
@@ -13,7 +13,7 @@ import type { Role } from '../sim/types';
 import { MINUTES_PER_DAY } from '../sim/config';
 import { BUILDINGS, invWeight } from '../sim/goods';
 import { FLOOR_H, stationsOf } from '../sim/layout';
-import type { Simulation } from '../sim/sim';
+import type { SimView } from './simView';
 import type { Building, Person } from '../sim/types';
 import { GATE, OFFMAP } from '../sim/types';
 import { heightAt, inGrid } from '../sim/world';
@@ -31,6 +31,7 @@ import { VehicleRenderer, type VehicleVisual } from './vehicles';
 import { CameraController, type CameraMode, type Subject } from './camera';
 import { BV_START, BellevueView } from './bellevue/view';
 import type { SceneLight } from './bellevue/shaders';
+import type { Overlay } from '../sim/bellevue/city/look';
 
 export type Selection = { type: 'person' | 'building' | 'firm'; id: number } | null;
 
@@ -69,6 +70,11 @@ export class WorldRenderer {
   /** The building shown opened up (selected, or where the followed person is). */
   cutaway: number | null = null;
   onPick: (sel: Selection) => void = () => {};
+  /**
+   * Bellevue: a click on a building (box or detailed): its real building index (the map's `rb.i`) and the
+   * sim's building there if there is one; null for a click on anything else. Fired after `onPick`.
+   */
+  onPickReal: (hit: { real: number; building: Building | null } | null) => void = () => {};
 
   private sun: DirectionalLight;
   private hemi: HemisphericLight;
@@ -106,7 +112,7 @@ export class WorldRenderer {
   /** Smoothed milliseconds per frame spent in each part (for tuning; see window.__econsim). */
   perf: Record<string, number> = {};
 
-  constructor(canvas: HTMLCanvasElement, private sim: Simulation) {
+  constructor(canvas: HTMLCanvasElement, private sim: SimView) {
     this.engine = new Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true, antialias: true });
     this.engine.setHardwareScalingLevel(1 / Math.min(2, window.devicePixelRatio || 1));
     const scene = new Scene(this.engine);
@@ -191,6 +197,39 @@ export class WorldRenderer {
     this.bv = new BellevueView(this.scene, this.sim.state.world, this.sim);
     for (const m of this.bv.flatMeshes) this.glow.addExcludedMesh(m);
     this.cam.setMaxRadius(26000);
+    // no people in Bellevue: the city model has none (clear any left from a made-up world; on a fresh start there are none yet)
+    if (this.people) this.people.update([], performance.now() / 1000, 1);
+  }
+
+  /** Bellevue: tint every building by a map overlay of the city model ('none': their own looks). No-op elsewhere. */
+  setOverlay(mode: Overlay): void {
+    this.bv?.setOverlay(mode);
+  }
+
+  /** The map overlay shown on Bellevue's buildings. */
+  get overlay(): Overlay { return this.bv?.overlayMode ?? 'none'; }
+
+  /**
+   * Bellevue: the building under a point of the window (client coordinates, as a mouse event's): its real
+   * building index (the map's `rb.i`) and the sim's building there if there is one (\`b.real === real\`), or null.
+   */
+  pickBuilding(clientX: number, clientY: number): { real: number; building: Building | null } | null {
+    if (!this.bv) return null;
+    const rect = this.engine.getRenderingCanvas()?.getBoundingClientRect();
+    if (!rect) return null;
+    return this.bv.pickedReal(this.pickThroughCars(clientX - rect.left, clientY - rect.top));
+  }
+
+  /** Pick at canvas (x, y), looking through Bellevue's traffic (its cars aren't anything to select). */
+  private pickThroughCars(x: number, y: number) {
+    const skip = new Set<AbstractMesh>();
+    const pred = (m: AbstractMesh) => m.isPickable && m.isEnabled() && m.isVisible && !skip.has(m);
+    let pick = this.scene.pick(x, y, pred);
+    while (pick?.hit && pick.pickedMesh && this.vehicles.pickedId(pick) >= 0 && skip.size < 8) {
+      skip.add(pick.pickedMesh);
+      pick = this.scene.pick(x, y, pred);
+    }
+    return pick;
   }
 
   private makeAds(): AdRenderer {
@@ -208,7 +247,7 @@ export class WorldRenderer {
   }
 
   /** Swap in a different simulation (new world or loaded save). */
-  setSim(sim: Simulation): void {
+  setSim(sim: SimView): void {
     this.sim = sim;
     this.selection = null;
     this.cutaway = null;
@@ -336,9 +375,6 @@ export class WorldRenderer {
     this.updateLighting(s.tick + alpha);
     this.updatePoliticsMap();
     mark('buildings');
-    this.updatePeople(alpha, time);
-    mark('people');
-    this.updateVehicles(alpha, time, gameSecondsPerSecond);
     this.cam.update(dtReal, this.cameraSubject(alpha));
     // a 15 km map: the far plane out to the horizon, the near plane (depth precision) by the viewing distance
     const cam = this.camera, r = cam.radius;
@@ -358,7 +394,11 @@ export class WorldRenderer {
     l.fogDensity = this.scene.fogDensity;
     l.night = this.nightLevel;
     const pix = (Math.tan(cam.fov / 2) * 2 / Math.max(1, this.engine.getRenderHeight())) * 0.75;
-    bv.update(dtReal, l, ((s.tick + alpha) % MINUTES_PER_DAY) / 60, pix, r, cam.target, (v) => this.project(v));
+    bv.update(dtReal, l, ((s.tick + alpha) % MINUTES_PER_DAY) / 60, pix, r, cam.target, (v) => this.project(v), gameSecondsPerSecond > 0);
+    // traffic: the cars near the camera in detail (the far ones are the view's own mesh); no people
+    bv.traffic.mesh.setEnabled(this.showMovers);
+    this.vehicles.update(this.showMovers ? bv.traffic.nearCars : [], time, this.nightLevel);
+    mark('traffic');
     this.updateSelection(alpha);
     mark('misc');
     this.scene.render();
@@ -791,13 +831,21 @@ export class WorldRenderer {
       if (info.type === PointerEventTypes.POINTERDOWN) { downX = e.clientX; downY = e.clientY; }
       if (info.type !== PointerEventTypes.POINTERUP || e.button !== 0) return;
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
+      if (this.bv) {
+        // Bellevue: buildings only (no people; the traffic is anonymous)
+        const hit = this.bv.pickedReal(this.pickThroughCars(this.scene.pointerX, this.scene.pointerY));
+        this.selection = hit?.building ? { type: 'building', id: hit.building.id } : null;
+        this.onPick(this.selection);
+        this.onPickReal(hit);
+        return;
+      }
       const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY, (m) => m.isPickable && m.isEnabled() && m.isVisible);
       let sel: Selection = null;
       if (pick?.hit) {
         const pid = this.people.pickedId(pick);
         const vid = pid < 0 ? this.vehicles.pickedId(pick) : -1;
         const adId = pid < 0 && vid < 0 && this.classic ? this.ads.pickedId(pick) : -1;
-        const bid = pid < 0 && vid < 0 && adId < 0 ? (this.bv ? this.bv.pickedBuilding(pick) : this.buildings.pickedId(pick)) : -1;
+        const bid = pid < 0 && vid < 0 && adId < 0 ? this.buildings.pickedId(pick) : -1;
         if (adId >= 0) {
           // clicking an ad shows who paid for it
           const ad = this.sim.state.ads.find((a) => a.id === adId);

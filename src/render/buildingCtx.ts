@@ -38,6 +38,10 @@ export interface BuildingLook {
   terrain?: (x: number, y: number) => number;
   /** Bend the building to meet the unleveled ground under it (settle.ts). */
   settle?: boolean;
+  /** Share in use (0..1), instead of what its units say: how many windows light up at night (Bellevue's city model). */
+  occupancy?: number;
+  /** Standing empty (a shop or offices): dark shop windows, and "FOR LEASE" boards instead of its signs. */
+  lease?: boolean;
 }
 
 /** A unit inside a tower (a shop on the ground floor, a leased office floor), in the tower's local frame. */
@@ -195,7 +199,7 @@ export class Ctx implements Host {
     const s = this.b.seed;
     const h = hash2(s, 7000 + n), k = hash2(s, 7600 + n);
     switch (kind) {
-      case 'shop': return WS.shop;
+      case 'shop': return this.look.lease ? WS.dark : WS.shop;
       case 'lobby': return WS.lobby;
       case 'none': return WS.dark;
       case 'res': {
@@ -250,6 +254,7 @@ export class Ctx implements Host {
   /** A sign board in the current frame, facing +Z, centered at (x, y + h/2, z). */
   sign(text: string | undefined, x: number, y: number, w: number, h: number, z = 0.02, back?: Color3 | null, style: SignStyle = 'brand'): void {
     if (this.cut) return; // signs would float in front of the opened-up rooms
+    if (this.look.lease && style === 'brand') { text = 'FOR LEASE'; style = 'lease'; back = null; }
     if (style !== 'carved' && style !== 'metal' && back !== null) this.solid.box(x, y - 0.06, z + 0.05, w + 0.14, h + 0.12, 0.1, back ?? this.brandDark);
     const zf = z + (back === null ? 0.01 : 0.105);
     if (!text) {

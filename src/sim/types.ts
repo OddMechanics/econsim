@@ -1301,6 +1301,8 @@ export interface Anchor {
   scar?: number;
   /** Pulling its jobs out of the city fast (after a takeover or closed borders). */
   leaving?: boolean;
+  /** Its Bellevue headcount at the start (city model). */
+  jobs0?: number;
 }
 
 /** A monthly snapshot of the Bellevue world, in real-scale numbers. */
@@ -1332,6 +1334,25 @@ export interface BvSnapshot {
   trapped?: number;
   /** Shops and restaurants with empty shelves (share). */
   shortages?: number;
+  /** City model (monthly): life satisfaction 0–10 (real and what official polls report), approval of the rules (real, official). */
+  life?: number;
+  official?: number;
+  approval?: number;
+  officialApproval?: number;
+  /** People at protests this month; share of trade on the black market; city debt beyond today's ($); services as a share of plan. */
+  protesters?: number;
+  blackMarket?: number;
+  debt?: number;
+  services?: number;
+  /** What an empty apartment asks ($ a month); homes finished in the last 12 months. */
+  marketRent?: number;
+  built?: number;
+  /** Life satisfaction by group of households. */
+  lifeBy?: Record<string, number>;
+  /** Moved out and in over the last 12 months (households); workers on strike this month. */
+  leftYear?: number;
+  cameYear?: number;
+  strikers?: number;
 }
 
 /** Everything the Bellevue world keeps beyond the ordinary simulation. */
@@ -1356,6 +1377,8 @@ export interface BellevueState {
   system?: BvSystem;
   /** Every change to the rules during the run. */
   policyLog?: { day: number; changes: string[]; regime: string }[];
+  /** The city model (no individual people): everything in real numbers, a month at a time. */
+  city?: import('./bellevue/city/state').CityState;
 }
 
 /** The state of the city's own businesses, homes and borders (bellevue/system.ts). */

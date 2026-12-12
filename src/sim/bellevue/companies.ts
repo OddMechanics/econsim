@@ -28,14 +28,14 @@ const APPORTION = 0.25;
 const STATE_BNO = 0.0175;
 
 interface Place { name: string; pull: number; commute: boolean; outOfState?: boolean }
-const ALTS: Place[] = [
+export const ALTS: Place[] = [
   { name: 'Seattle', pull: 0, commute: true },
   { name: 'Redmond', pull: -0.4, commute: true },
   { name: 'out of state', pull: -1.2, commute: false, outOfState: true },
 ];
 
 /** How strongly a cost difference (as a share of pay) moves each kind of company, and its local share of the workforce it could place anywhere. */
-const BETA: Record<Anchor['sector'], number> = { tech: 12, ai: 10, telecom: 6, games: 6, trucks: 4, utility: 2, health: 0, retail: 4 };
+export const BETA: Record<Anchor['sector'], number> = { tech: 12, ai: 10, telecom: 6, games: 6, trucks: 4, utility: 2, health: 0, retail: 4 };
 const SHARE: Record<Anchor['sector'], number> = { tech: 0.45, ai: 0.5, telecom: 0.85, games: 0.9, trucks: 0.9, utility: 0.95, health: 1, retail: 0.9 };
 
 /** Share of a company's payroll earned by staff above a payroll tax's threshold (~$194k). */
@@ -45,6 +45,8 @@ function highPaidShare(pay: number): number {
 
 /** Office rent in Bellevue, $ per sq ft per year: today's $60, following what landlords ask in the sim now. */
 export function officeRent(ctx: Ctx): number {
+  const city = ctx.s.bv?.city;
+  if (city) return city.office.rent / Math.pow(1.025, city.month / 12); // in today's dollars, like the other cities' rents
   const d = ctx.s.data ?? {};
   let sum = 0, n = 0;
   for (const b of ctx.s.buildings) if (b.host !== undefined && (b.level ?? 0) > 0 && b.lease) { sum += b.lease.rent; n++; }
@@ -79,7 +81,7 @@ export function costPerJob(ctx: Ctx, a: Anchor, where: string): number {
  */
 function rulesCost(a: Anchor, p: import('./policy').BellevuePolicy): number {
   let extra = 0;
-  if (p.payCap < 40) extra += Math.max(0, a.pay - p.payCap * p.minWage * 2080) * 2;
+  if (p.payCap < 40) extra += Math.max(0, a.pay - p.payCap * Math.max(p.minWage, 17.13) * 2080) * 2;
   const soft = a.sector === 'tech' || a.sector === 'ai' || a.sector === 'games' ? 2 : 1;
   extra += a.pay * (0.06 * p.elections + 0.05 * p.media * soft + 0.2 * p.exit + 0.03 * p.prices);
   return extra;
@@ -90,7 +92,7 @@ function places(a: Anchor): Place[] {
 }
 
 /** Share of the company's movable workforce that would be in Bellevue at today's costs. */
-function shares(ctx: Ctx, a: Anchor): { here: number; alts: Record<string, number>; costs: Record<string, number> } {
+export function shares(ctx: Ctx, a: Anchor): { here: number; alts: Record<string, number>; costs: Record<string, number> } {
   const beta = BETA[a.sector];
   const costs: Record<string, number> = { Bellevue: costPerJob(ctx, a, 'Bellevue') };
   const u: Record<string, number> = { Bellevue: a.pull - (a.scar ?? 0) - (beta * costs.Bellevue) / a.pay };

@@ -1,14 +1,16 @@
 // The 3D view of the Bellevue world (state.world.mode === 'bellevue'): the
 // real terrain and lakes, the real street network and light rail, and all
 // real buildings, built once from the map (they never change), plus the
-// sim's state on them (lit windows by occupancy), a few labels and the map's
-// attribution. People and vehicles are drawn by the usual renderers; the
-// WorldRenderer asks this view where they stand (surfaceAt).
+// city model's state on them (lit windows by occupancy, empty shops and
+// offices, upkeep, map overlays), traffic on the streets, a few labels and the
+// map's attribution. There are no people to draw: the city model has none.
 
 import { type PickingInfo, Scene, Vector3 } from '@babylonjs/core';
-import { bellevueMap } from '../../sim/bellevue/map';
-import type { Simulation } from '../../sim/sim';
+import { lookOf, lookVersion, overlayColor, type Overlay } from '../../sim/bellevue/city/look';
+import { bellevueMap, type BellevueMap } from '../../sim/bellevue/map';
+import type { SimView } from '../simView';
 import type { Building, World } from '../../sim/types';
+import { BellevueTraffic } from './traffic';
 import { BellevueBuildings } from './buildings';
 import { BellevueDetail } from './detail';
 import { BellevueGround } from './ground';
@@ -17,6 +19,9 @@ import type { SceneLight } from './shaders';
 
 /** Where the camera starts: over downtown Bellevue. */
 export const BV_START = { x: 2850, y: 9500, radius: 1500 };
+
+/** Buildings whose state is refreshed a frame (the whole city takes a few frames). */
+const LOOKS_PER_FRAME = 12000;
 
 /** How many of a building's windows are lit by the hour: homes, offices (0..24, linear between). */
 const RES_HOURS = [0.3, 0.22, 0.18, 0.16, 0.2, 0.35, 0.6, 0.7, 0.5, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.45, 0.55, 0.8, 0.95, 1, 1, 0.95, 0.75, 0.5];
@@ -31,16 +36,31 @@ export class BellevueView {
   readonly buildings: BellevueBuildings;
   /** The made-up world's detailed renderers, near the camera. */
   readonly detail: BellevueDetail;
-  private sim!: Simulation;
+  /** Anonymous cars on the streets, as many as the city model says at the hour. */
+  readonly traffic: BellevueTraffic;
+  private readonly m: BellevueMap;
+  private sim!: SimView;
+  /** The map overlay shown on the buildings. */
+  private overlay: Overlay = 'none';
+  /** The month (lookVersion) and overlay the building states were last refreshed for, and the next building to refresh (-1 done). */
+  private looksFor = '';
+  private lookAt = -1;
+  /** Each real building's state this month (for the detailed buildings near the camera too). */
+  readonly occupied: Float32Array;
+  readonly condition: Float32Array;
+  readonly empty: Uint8Array;
   /** Real building index -> the sim building standing for it (the tower, not its units). */
   private realToB = new Map<number, number>();
-  private clock = 99;
   private readonly labelBox: HTMLDivElement;
   private readonly labels: Label[] = [];
   private readonly credit: HTMLDivElement;
 
-  constructor(scene: Scene, world: World, sim: Simulation) {
+  constructor(scene: Scene, world: World, sim: SimView) {
     const m = bellevueMap();
+    this.m = m;
+    this.occupied = new Float32Array(m.buildings.length).fill(0.6);
+    this.condition = new Float32Array(m.buildings.length).fill(1);
+    this.empty = new Uint8Array(m.buildings.length);
     const t0 = performance.now();
     this.ground = new BellevueGround(scene, world, m);
     const t1 = performance.now();
@@ -48,8 +68,10 @@ export class BellevueView {
     const t2 = performance.now();
     this.buildings = new BellevueBuildings(scene, m, this.ground);
     const t3 = performance.now();
-    this.detail = new BellevueDetail(scene, m, this.ground, { buildings: this.buildings, roads: this.roads }, sim);
-    this.buildMs = { ground: t1 - t0, roads: t2 - t1, buildings: t3 - t2, detail: performance.now() - t3 };
+    this.detail = new BellevueDetail(scene, m, this.ground, { buildings: this.buildings, roads: this.roads }, sim, this);
+    const t4 = performance.now();
+    this.traffic = new BellevueTraffic(scene, m, this.roads, this.ground);
+    this.buildMs = { ground: t1 - t0, roads: t2 - t1, buildings: t3 - t2, detail: t4 - t3, traffic: performance.now() - t4 };
 
     this.labelBox = document.createElement('div');
     this.labelBox.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2;pointer-events:none;';
@@ -76,33 +98,63 @@ export class BellevueView {
   /** How long building each part took (ms). */
   readonly buildMs: Record<string, number>;
 
-  setSim(sim: Simulation): void {
+  setSim(sim: SimView): void {
     this.sim = sim;
     this.realToB.clear();
     for (const b of sim.state.buildings) if (b.real !== undefined && b.host === undefined) this.realToB.set(b.real, b.id);
-    this.clock = 99;
+    this.looksFor = '';
     this.detail?.setSim(sim);
   }
 
-  /** Night lights from the sim: occupied homes and offices lit, empty ones dark. */
-  private syncLights(): void {
-    const ctx = this.sim.ctx;
-    for (const b of this.sim.state.buildings) {
-      if (b.real === undefined || b.host !== undefined) continue;
-      if (!this.realToB.has(b.real)) this.realToB.set(b.real, b.id);
-      this.buildings.setLit(b.real, lightOf(b, ctx.bById));
-    }
-    this.buildings.flush();
+  /** Tint the buildings by a map overlay ('none': their own looks). */
+  setOverlay(mode: Overlay): void {
+    if (mode === this.overlay) return;
+    this.overlay = mode;
+    this.detail.overlay = mode !== 'none';
   }
 
-  update(dt: number, l: SceneLight, hour: number, pix: number, radius: number, target: Vector3, project: (v: Vector3) => [number, number] | null): void {
-    if ((this.clock += dt) > 3) {
-      this.clock = 0;
-      this.syncLights();
+  get overlayMode(): Overlay { return this.overlay; }
+
+  /**
+   * The buildings' state from the city model (lookOf): refreshed when the month or the overlay changes, a
+   * slice of the city a frame. Night lights follow how much of a building is in use; empty shops and offices
+   * go dark (a named business that closed too); upkeep shows on the walls.
+   */
+  private syncLooks(): void {
+    const s = this.sim.state;
+    const key = `${lookVersion(s)}|${this.overlay}`;
+    if (key !== this.looksFor) { this.looksFor = key; this.lookAt = 0; }
+    if (this.lookAt < 0) return;
+    const ctx = this.sim.ctx, bs = this.m.buildings, st = this.buildings.states, mode = this.overlay;
+    const end = Math.min(bs.length, this.lookAt + LOOKS_PER_FRAME);
+    for (let i = this.lookAt; i < end; i++) {
+      const rb = bs[i];
+      const look = lookOf(s, rb);
+      const bid = this.realToB.get(rb.i);
+      const b = bid !== undefined ? ctx.bById.get(bid) : undefined;
+      const closed = !!b && b.firm >= 0 && !!ctx.fById.get(b.firm)?.closed;
+      const empty = look.empty || closed;
+      const occ = empty ? 0 : look.occupied;
+      this.occupied[i] = occ;
+      this.condition[i] = look.condition;
+      this.empty[i] = empty ? 1 : 0;
+      st.set(i, occ <= 0.001 ? 0 : 0.12 + 0.88 * occ, look.condition, empty);
+      st.overlay(i, mode === 'none' ? null : overlayColor({ ...look, occupied: occ, empty }, rb, mode));
     }
+    this.lookAt = end >= bs.length ? -1 : end;
+  }
+
+  /**
+   * Once a frame. `dt`: real seconds since the last; `hour`: the hour of the day (0..24); `moving`: whether the
+   * game runs (traffic stands still while it's paused).
+   */
+  update(dt: number, l: SceneLight, hour: number, pix: number, radius: number, target: Vector3, project: (v: Vector3) => [number, number] | null, moving = true): void {
+    this.syncLooks();
+    this.traffic.update(dt, this.sim.state, hour, l, pix, moving);
     this.buildings.update(l, byHour(RES_HOURS, hour), byHour(OFF_HOURS, hour));
     this.detail.update(dt, l.night, hour, target, radius);
     this.buildings.hidden.flush();
+    this.buildings.states.flush();
     this.roads.update(l, pix);
     for (const lb of this.labels) {
       const show = radius >= lb.min && radius <= lb.max;
@@ -119,40 +171,29 @@ export class BellevueView {
 
   /** The sim building a pick hit, or -1. */
   pickedBuilding(pick: PickingInfo): number {
-    const d = this.detail.pickedId(pick);
-    if (d >= 0) return d;
-    const r = this.buildings.pickedReal(pick);
-    if (r < 0) return -1;
-    return this.realToB.get(r) ?? -1;
+    const hit = this.pickedReal(pick);
+    return hit?.building?.id ?? -1;
+  }
+
+  /** The real building a pick hit (box or detailed), and the sim's building there if there is one. */
+  pickedReal(pick: PickingInfo): { real: number; building: Building | null } | null {
+    let r = this.detail.pickedReal(pick);
+    if (r < 0) r = this.buildings.pickedReal(pick);
+    if (r < 0) return null;
+    const id = this.realToB.get(r);
+    return { real: r, building: (id !== undefined ? this.sim.ctx.bById.get(id) : undefined) ?? null };
   }
 
   /** Meshes the glow layer skips (it would draw them all again at night just to hide the odd headlight behind them). */
-  get flatMeshes() { return [...this.ground.meshes, ...this.roads.meshes, ...this.buildings.meshes]; }
+  get flatMeshes() { return [...this.ground.meshes, ...this.roads.meshes, ...this.buildings.meshes, this.traffic.mesh]; }
 
   dispose(): void {
+    this.traffic.dispose();
     this.detail.dispose();
     this.ground.dispose();
     this.roads.dispose();
     this.buildings.dispose();
     this.labelBox.remove();
     this.credit.remove();
-  }
-}
-
-function lightOf(b: Building, byId: Map<number, Building>): number {
-  switch (b.kind) {
-    case 'house': case 'apartments': case 'tower': {
-      if (!b.units.length) return 0.3;
-      const full = b.units.filter((u) => u.tenant >= 0).length / b.units.length;
-      return full > 0 ? 0.2 + 0.8 * full : 0.03;
-    }
-    case 'officetower': {
-      const units = (b.hosted ?? []).map((id) => byId.get(id)).filter((u): u is Building => !!u);
-      if (!units.length) return b.firm >= 0 ? 0.7 : 0.03;
-      const used = units.filter((u) => u.firm >= 0).length / units.length;
-      return used > 0 ? 0.2 + 0.8 * used : 0.02;
-    }
-    case 'hospital': case 'cityhall': return 0.8;
-    default: return b.firm >= 0 ? 0.5 : 0.05;
   }
 }

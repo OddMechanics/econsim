@@ -20,7 +20,7 @@ export function showStartScreen(saved: SavedInfo): Promise<StartChoice> {
     el.innerHTML = `
       <div class="start-card">
         <h1>Econsim</h1>
-        <p class="muted">A city where every person decides for themselves. Pick a world.</p>
+        <p class="muted">Pick a world: a made-up city where every person decides for themselves, or a model of the real Bellevue.</p>
         <div class="worlds">
           <div class="world">
             <h2>A made-up city</h2>
@@ -32,7 +32,7 @@ export function showStartScreen(saved: SavedInfo): Promise<StartChoice> {
           </div>
           <div class="world">
             <h2>Bellevue, Washington</h2>
-            <p>The real city as it is in 2026, on its real map: Amazon, T-Mobile, Meta and the rest in their towers, 158,000 residents, commuters driving in on I-405, I-90 and SR-520. You set the city's taxes and rules, then watch what happens: who moves in, who moves out, what it does to jobs, rents and the city's budget.</p>
+            <p>The real city as it is in 2026, on its real map: Amazon, T-Mobile, Meta and the rest in their towers, 158,000 residents, commuters driving in on I-405, I-90 and SR-520. You set the city's taxes and rules, then a model of the whole city answers month by month: jobs, rents, new homes, who moves in and out, the city's budget, and how people really feel about it (not just what the official polls say).</p>
             <div class="row">
               ${saved.bellevue ? `<button class="btn primary" data-go="bellevue-continue">Continue (${saved.bellevue})</button>` : ''}
               <button class="btn ${saved.bellevue ? '' : 'primary'}" data-go="bellevue-new">Set the rules and start</button>
@@ -106,7 +106,7 @@ export function showPolicyScreen(current?: BellevuePolicy): Promise<BellevuePoli
             <button class="btn" data-act="back">${live ? 'Cancel' : 'Back'}</button>
             <button class="btn primary" data-act="start">${live ? 'Apply the new rules' : 'Start Bellevue'}</button>
           </div>
-          <p class="muted small">One simulated person stands for 60 real people; a year passes in 30 game days (about 6–10 minutes at the fastest speed). Companies decide where to put their jobs each season; the city manager balances the budget.</p>
+          <p class="muted small">Bellevue is modelled as a whole city, not as individual people: each day on screen is a month, and the fast speeds run years in seconds. Big companies weigh what a job costs here against Seattle, Redmond and out of state; the city pays its promises and services first and borrows when it must. Your rules always stay as you set them: unhappy residents leave, protest, strike or buy on the black market.</p>
         </div>`;
     };
     render();

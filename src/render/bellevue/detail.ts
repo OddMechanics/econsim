@@ -23,7 +23,7 @@
 import { type PickingInfo, Scene, Vector3 } from '@babylonjs/core';
 import type { BellevueMap, RealBuilding } from '../../sim/bellevue/map';
 import { landUseAt } from '../../sim/bellevue/map';
-import type { Simulation } from '../../sim/sim';
+import type { SimView } from '../simView';
 import type { Building, BuildingKind, Lot, RoadEdge, RoadNode, Roads } from '../../sim/types';
 import { AdRenderer } from '../ads';
 import { BuildingRenderer, type BuildingLook } from '../buildings';
@@ -61,6 +61,9 @@ function hash(i: number, s: number): number {
   return (h >>> 0) / 4294967296;
 }
 
+/** Kinds that stand empty as "for lease" (dark shop windows, a realtor's board for a sign). */
+const LEASABLE = new Set<BuildingKind>(['store', 'restaurant', 'bank', 'dealer', 'clinic', 'office', 'officetower']);
+
 /** What a real building the sim doesn't run is drawn as up close (null: it stays a box). */
 function decorKind(rb: RealBuilding, floors: number): BuildingKind | null {
   if (Math.max(rb.w, rb.d) > 90 || Math.min(rb.w, rb.d) < 4) return null;
@@ -82,7 +85,9 @@ export class BellevueDetail {
   private readonly roadR: RoadRenderer;
   private readonly ads: AdRenderer;
   private readonly trees: TreeLod;
-  private sim!: Simulation;
+  private sim!: SimView;
+  /** Map overlay on: the detailed buildings make way for the boxes, which wear its colours. */
+  private overlayOn = false;
   /** Real building index -> sim building id (the tower, not its units). */
   private realToB = new Map<number, number>();
   /** Real buildings by 100 m cell. */
@@ -120,7 +125,9 @@ export class BellevueDetail {
   private treeFrames = 0;
 
   constructor(private readonly scene: Scene, private readonly m: BellevueMap, private readonly ground: BellevueGround,
-    private readonly lean: { buildings: BellevueBuildings; roads: BellevueRoads }, sim: Simulation) {
+    private readonly lean: { buildings: BellevueBuildings; roads: BellevueRoads }, sim: SimView,
+    /** Each real building's state from the city model this month (kept by the view). */
+    private readonly looks: { readonly occupied: Float32Array; readonly condition: Float32Array; readonly empty: Uint8Array }) {
     this.bld = new BuildingRenderer(scene, null);
     this.bld.useFar = false;
     this.bld.budgetMs = 2; // (the lean boxes stand in meanwhile: no hurry)
@@ -164,7 +171,14 @@ export class BellevueDetail {
 
   private roadsShown(): boolean { return this.roadChunks.size > 0; }
 
-  setSim(sim: Simulation): void {
+  /** A map overlay is shown: no detailed buildings meanwhile (the boxes carry its colours). */
+  set overlay(on: boolean) {
+    if (on === this.overlayOn) return;
+    this.overlayOn = on;
+    this.pickClock = 99;
+  }
+
+  setSim(sim: SimView): void {
     this.sim = sim;
     setGroundHeight(sim.state.world, (x, y) => this.ground.groundY(x, y));
     this.realToB.clear();
@@ -273,7 +287,7 @@ export class BellevueDetail {
     const cand: [number, number][] = [];
     const R = NEAR.out;
     const reachY = cp.y - this.ground.groundY(cp.x, cp.z);
-    if (reachY < R + 60) {
+    if (reachY < R + 60 && !this.overlayOn) {
       const i0 = Math.floor((cp.x - R - 50) / BCELL), i1 = Math.floor((cp.x + R + 50) / BCELL);
       const j0 = Math.floor((cp.z - R - 50) / BCELL), j1 = Math.floor((cp.z + R + 50) / BCELL);
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
@@ -298,10 +312,17 @@ export class BellevueDetail {
     const list: Building[] = [];
     for (const [r] of cand) {
       const id = this.realToB.get(r);
-      if (id === undefined) { list.push(this.decor.get(r)!); continue; }
+      if (id === undefined) {
+        const d = this.decor.get(r)!;
+        d.condition = this.looks.condition[r];
+        list.push(d);
+        continue;
+      }
       const b = ctx.bById.get(id);
       if (!b) continue;
-      list.push(this.proxyOf(b, r));
+      const p = this.proxyOf(b, r);
+      p.condition = this.looks.condition[r];
+      list.push(p);
       for (const u of b.hosted ?? []) { const ub = ctx.bById.get(u); if (ub) list.push(ub); }
     }
     this.list = list;
@@ -361,6 +382,14 @@ export class BellevueDetail {
     return b;
   }
 
+  /** The real building a detailed building stands for (its own, its host's, or a stand-in's), or -1. */
+  private realOf(b: Building): number {
+    if (b.real !== undefined) return b.real;
+    if (b.id <= -10) return -b.id - 10;
+    const host = b.host !== undefined && b.host >= 0 ? this.sim.ctx.bById.get(b.host) : undefined;
+    return host?.real ?? -1;
+  }
+
   private lookOf(b: Building): BuildingLook {
     const ctx = this.sim.ctx;
     const lot = b.lot >= 0 ? ctx.lotById.get(b.lot) : undefined;
@@ -377,6 +406,11 @@ export class BellevueDetail {
     }
     const host = b.host !== undefined && b.host >= 0 ? ctx.bById.get(b.host) : undefined;
     const at = host ?? b;
+    // the city model's state: how much of it is in use; a shop or offices standing empty (or a business closed) to let
+    const r = this.realOf(b);
+    const occupancy = r >= 0 ? this.looks.occupied[r] : undefined;
+    const lease = (!!firm?.closed || (r >= 0 && this.looks.empty[r] === 1)) && LEASABLE.has(b.kind);
+    if (lease) { name = 'FOR LEASE'; hue = 0; }
     return {
       lotW: (lot && !host ? Math.min(lot.w, b.w + 4) : b.w + 2),
       lotD: (lot && !host ? Math.min(lot.d, b.d + 4) : b.d + 2),
@@ -388,7 +422,9 @@ export class BellevueDetail {
       firmName: name,
       firmHue: hue,
       ownerColor: null,
-      live: !!firm?.channel && firm.channel.onAir >= 0,
+      live: !lease && !!firm?.channel && firm.channel.onAir >= 0,
+      occupancy: lease ? 0 : occupancy,
+      lease,
     };
   }
 
@@ -396,6 +432,14 @@ export class BellevueDetail {
   pickedId(pick: PickingInfo): number {
     const id = this.bld.pickedId(pick);
     return id >= 0 ? id : -1;
+  }
+
+  /** The real building a pick on a detailed building hit, or -1. */
+  pickedReal(pick: PickingInfo): number {
+    const id = this.bld.pickedId(pick);
+    if (id <= -10) return -id - 10;
+    const b = id >= 0 ? this.sim.ctx.bById.get(id) : undefined;
+    return b ? this.realOf(b) : -1;
   }
 
   // ------------------------------------------------------------ streets
