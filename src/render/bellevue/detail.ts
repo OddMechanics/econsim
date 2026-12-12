@@ -45,9 +45,14 @@ const BCELL = 100;
 /** Street chunks (the classic renderer's 250 m) in detail within this distance of the camera (in / out). */
 const ROAD_CHUNK = 250;
 const ROADS_NEAR = { in: 420, out: 520 };
-/** Tree cells (m), generated within this distance of the camera's target while it's this close. */
+/** Tree cells (m), generated around the camera's target as far as the view reaches (at most this far). */
 const TREE_CELL = 250;
-const TREES_MAX_R = 1300;
+const TREES_R = 5200;
+/** New tree cells: at most this long a frame (ms). */
+const TREE_BUDGET = 2.5;
+/** Farther from the camera's target than these (m), cells keep every second tree, then every fourth (bigger). */
+const TREE_LEVELS = [1500, 2800];
+const treeLevel = (d: number): number => (d < TREE_LEVELS[0] ? 0 : d < TREE_LEVELS[1] ? 1 : 2);
 
 function hash(i: number, s: number): number {
   let h = (i * 374761393 + s * 668265263) | 0;
@@ -106,10 +111,13 @@ export class BellevueDetail {
   private roadClock = 99;
 
   // trees
-  private readonly treeCells = new Set<number>();
+  /** Tree cells made, by key: their level (0 every tree, 1 every second, 2 every fourth). */
+  private readonly treeCells = new Map<number, number>();
   /** Map roads by tree cell (for keeping trees off them). */
   private readonly roadsByCell = new Map<number, number[]>();
   private treeCam = '';
+  private treesDirty = false;
+  private treeFrames = 0;
 
   constructor(private readonly scene: Scene, private readonly m: BellevueMap, private readonly ground: BellevueGround,
     private readonly lean: { buildings: BellevueBuildings; roads: BellevueRoads }, sim: Simulation) {
@@ -459,29 +467,42 @@ export class BellevueDetail {
 
   private updateTrees(cp: Vector3, target: Vector3, radius: number, busy: boolean): void {
     const want = new Map<number, number>();
-    if (radius < TREES_MAX_R) {
-      const R = Math.min(1700, Math.max(700, radius * 2.2));
+    {
+      const R = Math.min(TREES_R, Math.max(700, radius * 1.6));
       const tw = Math.ceil(this.m.size / TREE_CELL) + 1;
       for (let j = Math.floor((target.z - R) / TREE_CELL); j <= Math.floor((target.z + R) / TREE_CELL); j++) {
         for (let i = Math.floor((target.x - R) / TREE_CELL); i <= Math.floor((target.x + R) / TREE_CELL); i++) {
           if (i < 0 || j < 0 || i >= tw || j >= tw) continue;
           const cx = (i + 0.5) * TREE_CELL, cy = (j + 0.5) * TREE_CELL;
           const d = Math.hypot(cx - target.x, cy - target.z);
-          if (d < R + (this.treeCells.has(j * tw + i) ? 250 : 0)) want.set(j * tw + i, d);
+          if (d < R + (this.treeCells.has(j * tw + i) ? 400 : 0)) want.set(j * tw + i, d);
         }
       }
     }
     let changed = false;
-    for (const k of this.treeCells) if (!want.has(k)) { this.trees.remove(k); this.treeCells.delete(k); changed = true; }
-    // one new cell a frame, nearest first
-    let best = -1, bd = Infinity;
-    for (const [k, d] of want) if (!this.treeCells.has(k) && d < bd) { bd = d; best = k; }
-    if (best >= 0 && !busy) {
-      this.makeTreeCell(best);
-      this.treeCells.add(best);
-      changed = true;
+    for (const k of this.treeCells.keys()) if (!want.has(k)) { this.trees.remove(k); this.treeCells.delete(k); changed = true; }
+    // new cells (and ones whose level changed, well past the line) nearest first, within the frame's budget
+    let more = false;
+    if (!busy) {
+      const todo: [number, number, number][] = [];
+      for (const [k, d] of want) {
+        const has = this.treeCells.get(k), lv = treeLevel(d);
+        if (has === undefined) todo.push([k, d, lv]);
+        else if (has !== lv && treeLevel(has < lv ? d - 200 : d + 200) === lv) todo.push([k, d + 400, lv]);
+      }
+      todo.sort((a, b) => a[1] - b[1]);
+      const t0 = performance.now();
+      for (const [k, , lv] of todo) {
+        this.makeTreeCell(k, lv);
+        this.treeCells.set(k, lv);
+        changed = true;
+        if (performance.now() - t0 > TREE_BUDGET) { more = true; break; }
+      }
     }
-    if (changed) this.trees.commit();
+    // (uploading every tree again costs a few ms: while cells are still coming, every few frames)
+    if (changed) this.treesDirty = true;
+    changed = this.treesDirty && (!more || ++this.treeFrames >= 4);
+    if (changed) { this.trees.commit(); this.treesDirty = false; this.treeFrames = 0; }
     const key = `${Math.round(cp.x / 10)},${Math.round(cp.y / 10)},${Math.round(cp.z / 10)}`;
     if (changed || key !== this.treeCam) {
       this.treeCam = key;
@@ -490,7 +511,7 @@ export class BellevueDetail {
   }
 
   /** A cell's trees from the land use: clear of buildings, streets and water. */
-  private makeTreeCell(key: number): void {
+  private makeTreeCell(key: number, level: number): void {
     const m = this.m, tw = Math.ceil(m.size / TREE_CELL) + 1;
     const ci = key % tw, cj = Math.floor(key / tw);
     const x0 = ci * TREE_CELL, y0 = cj * TREE_CELL;
@@ -528,6 +549,8 @@ export class BellevueDetail {
         const s = (Math.floor((y0 + gy) / LAT) * 7919 + Math.floor((x0 + gx) / LAT)) | 0;
         const x = x0 + gx + hash(s, 1) * LAT, y = y0 + gy + hash(s, 2) * LAT;
         if (x < 0 || y < 0 || x >= m.size || y >= m.size) continue;
+        // (far away: fewer, bigger trees; the same ones stay as it comes closer)
+        if (level && hash(s, 9) >= 1 / (1 << level)) continue;
         const lu = landUseAt(m, x, y);
         const core = Math.hypot(x - 2900, y - 9450) < 900; // downtown: open ground is mostly parking and plazas
         let p: number;
@@ -552,7 +575,7 @@ export class BellevueDetail {
         const h4 = hash(s, 4);
         const sp = h4 < (lu === 'forest' ? 0.68 : 0.5) ? 0 : h4 < 0.84 ? 1 : 2;
         const wild = lu === 'forest' || lu === 'park' || lu === 'none';
-        const size = (sp === 0 ? (wild ? 1.25 : 1.0) : 0.95) * (0.75 + 0.6 * hash(s, 5));
+        const size = (sp === 0 ? (wild ? 1.25 : 1.0) : 0.95) * (0.75 + 0.6 * hash(s, 5)) * (1 + 0.22 * level);
         const tint = 0.86 + 0.26 * hash(s, 6);
         pushYaw(bufs[sp], x, this.ground.groundY(x, y) - 0.15, y, size, size * (0.9 + 0.25 * hash(s, 7)), hash(s, 8) * 6.283, tint, tint, tint);
       }

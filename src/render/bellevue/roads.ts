@@ -19,19 +19,23 @@ import { HideMask, roadMaterial, setLight, type SceneLight } from './shaders';
 type RGB = [number, number, number];
 const hex = (s: string): RGB => { const c = Color3.FromHexString(s); return [c.r, c.g, c.b]; };
 
-/** Groups: 0 streets, 1 arterials, 2 freeways and ramps, 3 light rail. */
-const GROUPS = 4;
-const COL: RGB[] = [hex('#959490'), hex('#8a8985'), hex('#696c70'), hex('#776f69')];
+/** Groups: 0 streets, 1 arterials, 2 freeways and ramps, 3 light rail, 4 sidewalks (under every street). */
+const GROUPS = 5;
+// asphalt as the classic streets (freeways: pale concrete), sidewalks as theirs
+const COL: RGB[] = [[0.3, 0.305, 0.315], [0.27, 0.275, 0.29], [0.4, 0.4, 0.405], hex('#776f69'), [0.7, 0.68, 0.64]];
 const SIDE_COL: RGB = hex('#9c9a94');
 const PIER_COL: RGB = hex('#8f8d88');
-const GLOW = [0.018, 0.045, 0.06, 0];
+/** Glow at night (the street lights' pools come on top, in the shader). */
+const GLOW = [0.012, 0.02, 0.05, 0, 0.012];
 /** Height above the ground (m). */
-const LIFT = [0.2, 0.24, 0.28, 0.32];
-/** Depth offsets per group: [factor, units]. */
-const ZOFF: [number, number][] = [[-1, -2], [-1.5, -4], [-2, -6], [-2.5, -8]];
+const LIFT = [0.2, 0.24, 0.28, 0.32, 0.17];
+/** Depth offsets per group: [factor, units]. Sidewalks under streets under arterials under freeways under the rail. */
+const ZOFF: [number, number][] = [[-1.5, -4], [-2, -6], [-2.5, -8], [-3, -10], [-1, -2]];
+/** Sidewalks beside streets and arterials (m), as the classic streets'. */
+const WALK = 2.6;
 const RAIL_HALF = 1.6;
 /** Road chunks per side. */
-const CHUNKS = 4;
+const CHUNKS = 3;
 /** Sample spacing along a road (m). */
 const STEP = 6;
 /** Bridge humps: rise per metre from where a bridge meets the ground, and the most. */
@@ -41,19 +45,73 @@ const PIER_EVERY = 45;
 const CELL = 40; // surface lookup grid (m)
 
 const groupOf = (cls: number): number => (cls <= 1 ? 2 : cls <= 3 ? 1 : 0);
+const NO_MARK = [0, -1, -1, 0] as const;
+/**
+ * The markings (decoded in the road shader): 1 a street's dashed centre line; 2 + 10 n an arterial's double
+ * yellow and dashed lanes (n a side); 3 + 10 n a freeway's edge lines and n lanes. Sidewalks: minus the kind.
+ */
+function markKind(cls: number, hw: number): number {
+  if (cls <= 1) return 3 + 10 * Math.max(1, Math.round((2 * hw - 1.8) / 3.6));
+  if (cls <= 3) return 2 + 10 * Math.max(1, Math.round(hw / 3.3));
+  return 1;
+}
+
+/** The arc (x, y pairs) of a bend's outer wedge at (x, y): from one ribbon's end edge round to the other's. */
+function wedgeArc(x: number, y: number, r: number, dirs: [number, number][]): number[] {
+  const [d1, d2] = dirs;
+  let ox = -(d1[0] + d2[0]), oy = -(d1[1] + d2[1]);
+  const ol = Math.hypot(ox, oy) || 1;
+  ox /= ol; oy /= ol;
+  // each ribbon's end edge on the outer side
+  const side = (d: [number, number]): [number, number] => (-d[1] * ox + d[0] * oy >= 0 ? [-d[1], d[0]] : [d[1], -d[0]]);
+  const o1 = side(d1), o2 = side(d2);
+  const t1 = Math.atan2(o1[1], o1[0]);
+  let span = Math.atan2(o2[1], o2[0]) - t1;
+  while (span > Math.PI) span -= 2 * Math.PI;
+  while (span < -Math.PI) span += 2 * Math.PI;
+  const segs = Math.max(2, Math.ceil(Math.abs(span) / (Math.PI / 6)));
+  const out: number[] = [];
+  for (let k = 0; k <= segs; k++) { const a = t1 + (span * k) / segs; out.push(x + Math.cos(a) * r, y + Math.sin(a) * r); }
+  return out;
+}
+
+/** Do two convex polygons (x, y pairs) overlap by more than a sliver? (Separating axes.) */
+function convexOverlap(P: number[], Q: number[]): boolean {
+  for (const [A, B] of [[P, Q], [Q, P]]) {
+    const n = A.length / 2;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      let ax = -(A[2 * j + 1] - A[2 * i + 1]), ay = A[2 * j] - A[2 * i];
+      const l = Math.hypot(ax, ay);
+      if (l < 1e-6) continue;
+      ax /= l; ay /= l;
+      let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+      for (let k = 0; k < A.length; k += 2) { const v = A[k] * ax + A[k + 1] * ay; a0 = Math.min(a0, v); a1 = Math.max(a1, v); }
+      for (let k = 0; k < B.length; k += 2) { const v = B[k] * ax + B[k + 1] * ay; b0 = Math.min(b0, v); b1 = Math.max(b1, v); }
+      if (Math.min(a1, b1) - Math.max(a0, b0) < 0.05) return false;
+    }
+  }
+  return true;
+}
 
 class Buf {
   pos: number[] = [];
   col: number[] = [];
   side: number[] = [];
+  mark: number[] = [];
   rid: number[] = [];
   idx: number[] = [];
   /** What the next vertices belong to (an edge, or E + a node for joints; -1 = never hidden). */
   cur = -1;
-  v(x: number, y: number, z: number, c: RGB, glow: number, sx = 0, sz = 0, hw = 0): number {
+  /**
+   * `sx, sz, hw`: the outward direction and half width (for the least width on screen); `mark`: across (m from
+   * the middle), along past the start's clearance, before the end's clearance, and the markings' kind.
+   */
+  v(x: number, y: number, z: number, c: RGB, glow: number, sx = 0, sz = 0, hw = 0, mark: readonly number[] = NO_MARK): number {
     this.pos.push(x, y, z);
     this.col.push(c[0], c[1], c[2], glow);
     this.side.push(sx, sz, hw);
+    this.mark.push(mark[0], mark[1], mark[2], mark[3]);
     this.rid.push(this.cur);
     return this.pos.length / 3 - 1;
   }
@@ -212,7 +270,69 @@ export class BellevueRoads {
     };
     const gy = (x: number, y: number) => this.ground.groundY(x, y);
 
-    // ribbons
+    // what meets at each node
+    const at = new Map<number, number[]>();
+    for (let e = 0; e < E; e++) {
+      const r = roads[e];
+      if (r.tunnel || this.lens[e] < 0.5) continue;
+      for (const n of [r.a, r.b]) { let l = at.get(n); if (!l) at.set(n, (l = [])); l.push(e); }
+    }
+    // half width with the sidewalks
+    const halfOf = (e: number): number => this.edges[e * 7 + 4] + (this.edges[e * 7 + 5] < 2 && this.edges[e * 7 + 6] < 0 ? WALK : 0);
+    // the direction of edge e leaving node n
+    const dirFrom = (e: number, n: number): [number, number] => {
+      const o = e * 7, fromA = roads[e].a === n, l = this.lens[e];
+      return fromA ? [(this.edges[o + 2] - this.edges[o]) / l, (this.edges[o + 3] - this.edges[o + 1]) / l]
+        : [(this.edges[o] - this.edges[o + 2]) / l, (this.edges[o + 1] - this.edges[o + 3]) / l];
+    };
+    // A node where exactly two edges of one class meet gets no joint (straight on) or a wedge filling the
+    // outside of the bend, neither overlapping the ribbons; anywhere else a disc.
+    const simple = (n: number): boolean => {
+      const l = at.get(n)!;
+      return l.length === 2 && this.edges[l[0] * 7 + 5] === this.edges[l[1] * 7 + 5] && this.edges[l[0] * 7 + 6] < 0 && this.edges[l[1] * 7 + 6] < 0;
+    };
+    // How far from node n along edge e the ribbon is clear of every other ribbon and disc there: markings and
+    // lamp pools stay out of where surfaces overlap, so what overlaps is always the same plain colour (no flicker).
+    const clearance = (e: number, n: number): number => {
+      const l = at.get(n)!;
+      const [dx, dy] = dirFrom(e, n), He = halfOf(e);
+      let m = 0;
+      if (!simple(n)) for (const f of l) m = Math.max(m, halfOf(f));
+      for (const f of l) {
+        if (f === e) continue;
+        const [fx, fy] = dirFrom(f, n), Hf = halfOf(f);
+        const c = dx * fx + dy * fy, sn = Math.abs(dx * fy - dy * fx);
+        let s: number;
+        if (sn < 0.02) s = c > 0 ? this.lens[e] : 0;
+        else if (c >= 0) s = (Hf + He * c) / sn;
+        else s = Math.min((Hf + He * -c) / sn, (He * sn) / -c);
+        m = Math.max(m, s);
+      }
+      return Math.min(this.lens[e], m + 0.5);
+    };
+
+    // the joints: per node and class a wedge (a bend), a disc (a junction, a dead end) or nothing (straight on)
+    const plans: { n: number; g: number; hw: number; dirs: [number, number][] | null }[] = [];
+    for (const [n, list] of at) {
+      for (let g = 0; g < 3; g++) {
+        let hw = 0, onBridge = false;
+        const dirs: [number, number][] = [];
+        for (const e of list) {
+          if (this.edges[e * 7 + 5] !== g) continue;
+          if (this.edges[e * 7 + 6] >= 0) { onBridge = true; continue; }
+          hw = Math.max(hw, this.edges[e * 7 + 4]);
+          dirs.push(dirFrom(e, n));
+        }
+        if (!hw || onBridge) continue;
+        if (simple(n) && dirs.length === 2) {
+          if (dirs[0][0] * dirs[1][0] + dirs[0][1] * dirs[1][1] < -0.985) continue;
+          plans.push({ n, g, hw, dirs });
+        } else plans.push({ n, g, hw, dirs: null });
+      }
+    }
+    const [m0s, m1s] = this.patternRanges(plans, halfOf, clearance);
+
+    // ribbons, with sidewalks under streets and arterials
     for (let e = 0; e < E; e++) {
       const r = roads[e];
       const len = this.lens[e];
@@ -222,28 +342,45 @@ export class BellevueRoads {
       const hw = this.edges[o + 4], g = this.edges[o + 5], bridge = this.edges[o + 6] >= 0;
       const b = buf((ax + bx) / 2, (ay + by) / 2, g);
       b.cur = e;
+      const wb = g < 2 && !bridge ? buf((ax + bx) / 2, (ay + by) / 2, 4) : null;
+      if (wb) wb.cur = e;
       const dx = (bx - ax) / len, dy = (by - ay) / len;
       const nx = -dy, ny = dx;
       const steps = Math.max(1, Math.ceil(len / (bridge ? 4 : STEP)));
       const col = COL[g], glow = GLOW[g], lift = LIFT[g];
-      let prevL = -1, prevR = -1, prevSL = -1, prevSR = -1;
+      const m0 = m0s[e], m1 = m1s[e];
+      const kind = markKind(r.cls, hw);
+      const ww = hw + WALK;
+      let prevL = -1, prevR = -1, prevSL = -1, prevSR = -1, prevWL = -1, prevWR = -1;
       let pierAt = PIER_EVERY / 2;
       for (let s = 0; s <= steps; s++) {
         const t = s / steps;
+        const along = t * len, ma = along - m0, mb = m1 - along;
         const cx = ax + (bx - ax) * t, cy = ay + (by - ay) * t;
         const lx = cx + nx * hw, ly = cy + ny * hw, rx = cx - nx * hw, ry = cy - ny * hw;
         let hl: number, hr: number;
+        const hc = bridge ? 0 : gy(cx, cy);
         if (bridge) hl = hr = this.deck(e, t, cx, cy);
         else {
           hl = gy(lx, ly); hr = gy(rx, ry);
-          const hc = gy(cx, cy), mid = (hl + hr) / 2;
+          const mid = (hl + hr) / 2;
           if (hc > mid) { hl += hc - mid; hr += hc - mid; }
           hl += lift; hr += lift;
         }
-        const L = b.v(lx, hl, ly, col, glow, nx, ny, hw);
-        const R = b.v(rx, hr, ry, col, glow, -nx, -ny, hw);
+        const L = b.v(lx, hl, ly, col, glow, nx, ny, hw, [hw, ma, mb, kind]);
+        const R = b.v(rx, hr, ry, col, glow, -nx, -ny, hw, [-hw, ma, mb, kind]);
         if (s > 0) b.quad(prevL, L, R, prevR);
         prevL = L; prevR = R;
+        if (wb) {
+          const wlx = cx + nx * ww, wly = cy + ny * ww, wrx = cx - nx * ww, wry = cy - ny * ww;
+          let wl = gy(wlx, wly), wr = gy(wrx, wry);
+          const mid = (wl + wr) / 2;
+          if (hc > mid) { wl += hc - mid; wr += hc - mid; }
+          const WL = wb.v(wlx, wl + LIFT[4], wly, COL[4], GLOW[4], nx, ny, ww, [ww, ma, mb, -kind]);
+          const WR = wb.v(wrx, wr + LIFT[4], wry, COL[4], GLOW[4], -nx, -ny, ww, [-ww, ma, mb, -kind]);
+          if (s > 0) wb.quad(prevWL, WL, WR, prevWR);
+          prevWL = WL; prevWR = WR;
+        }
         if (bridge) {
           // the deck's sides
           const SL = b.v(lx, hl - DECK, ly, SIDE_COL, 0), SR = b.v(rx, hr - DECK, ry, SIDE_COL, 0);
@@ -254,7 +391,6 @@ export class BellevueRoads {
           }
           prevSL = SL; prevSR = SR;
           // piers where it's high enough to see under
-          const along = t * len;
           if (along >= pierAt) {
             pierAt += PIER_EVERY;
             const ground = Math.min(gy(cx, cy), Number.isNaN(this.ground.waterAt(cx, cy)) ? Infinity : this.ground.waterAt(cx, cy));
@@ -264,37 +400,21 @@ export class BellevueRoads {
       }
     }
 
-    // joints at junctions, bends and dead ends
-    const at = new Map<number, number[]>();
-    for (let e = 0; e < E; e++) {
-      const r = roads[e];
-      if (r.tunnel || this.lens[e] < 0.5) continue;
-      for (const n of [r.a, r.b]) { let l = at.get(n); if (!l) at.set(n, (l = [])); l.push(e); }
-    }
-    for (const [n, list] of at) {
+    // joints at junctions, bends and dead ends (and their sidewalks)
+    for (const { n, g, hw, dirs } of plans) {
       const x = m.nodes[2 * n], y = m.nodes[2 * n + 1];
-      for (let g = 0; g < 3; g++) {
-        let hw = 0, cnt = 0, onBridge = false;
-        const dirs: [number, number][] = [];
-        for (const e of list) {
-          if (this.edges[e * 7 + 5] !== g) continue;
-          cnt++;
-          if (this.edges[e * 7 + 6] >= 0) { onBridge = true; continue; }
-          hw = Math.max(hw, this.edges[e * 7 + 4]);
-          const o = e * 7, fromA = roads[e].a === n;
-          const ox = fromA ? this.edges[o + 2] - this.edges[o] : this.edges[o] - this.edges[o + 2];
-          const oy = fromA ? this.edges[o + 3] - this.edges[o + 1] : this.edges[o + 1] - this.edges[o + 3];
-          const l = Math.hypot(ox, oy) || 1;
-          dirs.push([ox / l, oy / l]);
-        }
-        if (!hw || onBridge) continue;
-        // a straight run through needs no joint
-        if (cnt === 2 && dirs.length === 2 && dirs[0][0] * dirs[1][0] + dirs[0][1] * dirs[1][1] < -0.985) continue;
-        const jb = buf(x, y, g);
-        jb.cur = g < 2 ? E + n : -1;
+      const jb = buf(x, y, g);
+      jb.cur = g < 2 ? E + n : -1;
+      const wb = g < 2 ? buf(x, y, 4) : null;
+      if (wb) wb.cur = E + n;
+      if (dirs) {
+        this.wedge(jb, x, y, hw, dirs, g);
+        if (wb) this.wedge(wb, x, y, hw + WALK, dirs, 4);
+      } else {
         this.joint(jb, x, y, hw, g);
-        this.joints.push(x, y, hw, LIFT[g], g < 2 ? n : -1);
+        if (wb) this.joint(wb, x, y, hw + WALK, 4);
       }
+      this.joints.push(x, y, hw, LIFT[g], g < 2 ? n : -1);
     }
 
     // the light rail
@@ -332,6 +452,7 @@ export class BellevueRoads {
       vd.indices = b.idx.length > 65535 * 3 ? Uint32Array.from(b.idx) : b.idx;
       vd.applyToMesh(mesh, false);
       mesh.setVerticesData('side', new Float32Array(b.side), false, 3);
+      mesh.setVerticesData('mark', new Float32Array(b.mark), false, 4);
       mesh.setVerticesData('rid', new Float32Array(b.rid), false, 1);
       mesh.material = this.mats[g];
       mesh.isPickable = false;
@@ -374,6 +495,96 @@ export class BellevueRoads {
       b.v(px, this.ground.groundY(px, py) + lift, py, col, glow, ux, uy, r);
     }
     for (let k = 0; k < SEG; k++) b.idx.push(c, first + k, first + ((k + 1) % SEG));
+  }
+
+  /** The outside of a bend: a fan from the node between the two ribbons' ends (it overlaps neither). */
+  private wedge(b: Buf, x: number, y: number, r: number, dirs: [number, number][], g: number): void {
+    const col = COL[g], glow = GLOW[g], lift = LIFT[g];
+    const arc = wedgeArc(x, y, r, dirs);
+    const c = b.v(x, this.ground.groundY(x, y) + lift, y, col, glow);
+    const first = b.pos.length / 3;
+    for (let k = 0; k < arc.length; k += 2) {
+      const px = arc[k], py = arc[k + 1];
+      b.v(px, this.ground.groundY(px, py) + lift, py, col, glow, (px - x) / r, (py - y) / r, r);
+    }
+    for (let k = 0; k + 1 < arc.length / 2; k++) b.idx.push(c, first + k, first + k + 1);
+  }
+
+  /**
+   * Where each ribbon's markings and lamp pools may go ([from, to] along it): clear of every other surface of
+   * its layer it overlaps — at its ends (`clearance`) and anywhere else (close parallel roads, tight curves, a
+   * joint nearby). Overlapping surfaces then always share one plain colour, so their depth fight never shows.
+   */
+  private patternRanges(plans: { n: number; g: number; hw: number; dirs: [number, number][] | null }[],
+    halfOf: (e: number) => number, clearance: (e: number, n: number) => number): [Float32Array, Float32Array] {
+    const roads = this.m.roads, nodes = this.m.nodes, E = roads.length, D = this.edges;
+    const m0s = new Float32Array(E), m1s = new Float32Array(E);
+    // the surfaces, by layer (0-2 the classes' asphalt, 4 sidewalks)
+    const pts: number[][] = [], layer: number[] = [], edge: number[] = [], node: number[] = [], bridge: boolean[] = [];
+    const add = (p: number[], l: number, e: number, n: number, br: boolean) => { pts.push(p); layer.push(l); edge.push(e); node.push(n); bridge.push(br); };
+    const rect = (e: number, H: number): number[] => {
+      const o = e * 7, len = this.lens[e];
+      const nx = -(D[o + 3] - D[o + 1]) / len * H, ny = (D[o + 2] - D[o]) / len * H;
+      return [D[o] + nx, D[o + 1] + ny, D[o + 2] + nx, D[o + 3] + ny, D[o + 2] - nx, D[o + 3] - ny, D[o] - nx, D[o + 1] - ny];
+    };
+    for (let e = 0; e < E; e++) {
+      if (roads[e].tunnel || this.lens[e] < 0.5) continue;
+      m0s[e] = clearance(e, roads[e].a);
+      m1s[e] = this.lens[e] - clearance(e, roads[e].b);
+      const g = D[e * 7 + 5], br = D[e * 7 + 6] >= 0;
+      add(rect(e, D[e * 7 + 4]), g, e, -1, br);
+      if (g < 2 && !br) add(rect(e, halfOf(e)), 4, e, -1, false);
+    }
+    for (const { n, g, hw, dirs } of plans) {
+      const x = nodes[2 * n], y = nodes[2 * n + 1];
+      const shape = (r: number): number[] => {
+        if (dirs) return [x, y, ...wedgeArc(x, y, r, dirs)];
+        const p: number[] = [];
+        for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2; p.push(x + Math.cos(a) * r, y + Math.sin(a) * r); }
+        return p;
+      };
+      add(shape(hw), g, -1, n, false);
+      if (g < 2) add(shape(hw + WALK), 4, -1, n, false);
+    }
+    // a grid of their bounding boxes
+    const G = 40, grid = new Map<number, number[]>();
+    const box = (p: number[]): [number, number, number, number] => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let k = 0; k < p.length; k += 2) { x0 = Math.min(x0, p[k]); x1 = Math.max(x1, p[k]); y0 = Math.min(y0, p[k + 1]); y1 = Math.max(y1, p[k + 1]); }
+      return [Math.floor(x0 / G), Math.floor(y0 / G), Math.floor(x1 / G), Math.floor(y1 / G)];
+    };
+    const W = 100000;
+    for (let i = 0; i < pts.length; i++) {
+      const [i0, j0, i1, j1] = box(pts[i]);
+      for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) { const key = j * W + k; let l = grid.get(key); if (!l) grid.set(key, (l = [])); l.push(i); }
+    }
+    const seen = new Int32Array(pts.length).fill(-1);
+    for (let i = 0; i < pts.length; i++) {
+      const e = edge[i];
+      if (e < 0) continue;
+      const ra = roads[e].a, rb = roads[e].b, len = this.lens[e];
+      const [i0, j0, i1, j1] = box(pts[i]);
+      for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) {
+        for (const t of grid.get(j * W + k) ?? []) {
+          if (seen[t] === i) continue;
+          seen[t] = i;
+          if (t === i || layer[t] !== layer[i] || bridge[t] !== bridge[i] || edge[t] === e) continue;
+          const f = edge[t];
+          if (f >= 0 && (roads[f].a === ra || roads[f].a === rb || roads[f].b === ra || roads[f].b === rb)) continue;
+          if (node[t] === ra || node[t] === rb) continue;
+          if (!convexOverlap(pts[i], pts[t])) continue;
+          // the stretch of e it spans
+          const o = e * 7, ux = (D[o + 2] - D[o]) / len, uy = (D[o + 3] - D[o + 1]) / len;
+          let s0 = Infinity, s1 = -Infinity;
+          const q = pts[t];
+          for (let p = 0; p < q.length; p += 2) { const sp = (q[p] - D[o]) * ux + (q[p + 1] - D[o + 1]) * uy; s0 = Math.min(s0, sp); s1 = Math.max(s1, sp); }
+          if (s1 < len / 2) m0s[e] = Math.max(m0s[e], s1 + 0.5);
+          else if (s0 > len / 2) m1s[e] = Math.min(m1s[e], s0 - 0.5);
+          else { m0s[e] = len; m1s[e] = 0; }
+        }
+      }
+    }
+    return [m0s, m1s];
   }
 
   private pier(b: Buf, x: number, y: number, dx: number, dy: number, half: number, y0: number, y1: number): void {
